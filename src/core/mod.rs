@@ -3,6 +3,7 @@
 
 mod articles;
 pub mod auth;
+mod digests;
 mod downloads;
 mod epubs;
 mod extraction;
@@ -15,6 +16,7 @@ mod search;
 
 pub use crate::discover::{Candidate, FeedFormat};
 pub use articles::{Article, ArticleList, ArticleSummary, Page, Scope};
+pub use digests::{DigestScope, DigestSummary};
 pub use epubs::EpubFile;
 pub use feeds::{AddFeed, Feed, FeedSettings, FeedSummary, SubscribeError};
 pub use folders::{FeedTree, Folder, FolderError, FolderGroup};
@@ -53,6 +55,7 @@ struct Settings {
     epub_cache_dir: std::path::PathBuf,
     retention_days: u32,
     unread_cap_per_feed: u32,
+    digest_size: u32,
 }
 
 impl Core {
@@ -85,6 +88,7 @@ impl Core {
                 epub_cache_dir: data_dir.join("epub-cache"),
                 retention_days: config.retention_days,
                 unread_cap_per_feed: config.unread_cap_per_feed,
+                digest_size: config.digest_size.max(1),
             }),
             verified_password: Arc::default(),
             last_retention: Arc::default(),

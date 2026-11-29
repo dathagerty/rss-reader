@@ -49,7 +49,13 @@ impl Core {
         }
 
         let images = if article.feed_epub_images {
-            self.prepare_images(article.content()).await
+            self.prepare_images(
+                article.content(),
+                "images/",
+                self.settings.epub_image_budget_bytes,
+            )
+            .await
+            .0
         } else {
             Vec::new()
         };
@@ -105,8 +111,14 @@ impl Core {
     }
 
     /// Fetch and convert the images an Article references, in order, until
-    /// the per-Article budget is spent. Failures are skipped.
-    async fn prepare_images(&self, html: &str) -> Vec<epub::Image> {
+    /// `budget` bytes are spent; returns them (named `{prefix}N.jpg`) and the
+    /// bytes used. Failures are skipped.
+    pub(super) async fn prepare_images(
+        &self,
+        html: &str,
+        prefix: &str,
+        budget: usize,
+    ) -> (Vec<epub::Image>, usize) {
         let mut prepared = Vec::new();
         let mut spent = 0;
         let mut seen = HashMap::new();
@@ -122,16 +134,16 @@ impl Core {
             else {
                 continue;
             };
-            if spent + jpeg.len() > self.settings.epub_image_budget_bytes {
+            if spent + jpeg.len() > budget {
                 break;
             }
             spent += jpeg.len();
             prepared.push(epub::Image {
                 src,
-                path: format!("images/{}.jpg", prepared.len() + 1),
+                path: format!("{prefix}{}.jpg", prepared.len() + 1),
                 jpeg,
             });
         }
-        prepared
+        (prepared, spent)
     }
 }

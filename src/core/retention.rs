@@ -68,6 +68,6 @@ impl Core {
         if !deleted.is_empty() {
             tracing::info!(count = deleted.len(), "retention deleted Articles");
         }
-        Ok(())
+        self.prune_empty_digests().await
     }
 }

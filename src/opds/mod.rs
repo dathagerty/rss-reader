@@ -17,7 +17,7 @@ use base64::Engine;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
-use crate::core::{ArticleList, Core, FeedSummary, Id, Page};
+use crate::core::{ArticleList, Core, DigestScope, DigestSummary, FeedSummary, Id, Page};
 use crate::epub;
 use atom::{Catalog, Entry, Kind, Link};
 
@@ -35,6 +35,12 @@ pub fn router(core: Core) -> Router {
         .route("/opds/search", get(search))
         .route("/opds/search.xml", get(search_description))
         .route("/opds/articles/{id}/{file}", get(download))
+        .route("/opds/digests", get(digests))
+        .route("/opds/digests/previous", get(previous_digests))
+        .route("/opds/digests/new/{scope}/{file}", get(new_digest))
+        .route("/opds/digests/{id}", get(digest_page))
+        .route("/opds/digests/{id}/mark-read", get(mark_digest_read))
+        .route("/opds/digests/{id}/{file}", get(digest_download))
         .route("/opds/mark-read", get(mark_read_list))
         .route("/opds/mark-read/{id}", get(mark_read))
         .layer(middleware::from_fn_with_state(
@@ -124,6 +130,13 @@ async fn root(State(core): State<Core>) -> Response {
         "Folders",
         "Browse by Folder and Feed.",
         "/opds/folders",
+        Kind::Navigation,
+    ));
+    catalog.entry(section(
+        "urn:rss-reader:digests",
+        "Digests",
+        "Bundle many Articles into one book.",
+        "/opds/digests",
         Kind::Navigation,
     ));
     catalog.entry(section(
@@ -375,6 +388,201 @@ async fn download(State(core): State<Core>, Path((id, _file)): Path<(Id, String)
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(err) => internal_error(err),
     }
+}
+
+/// Digests: one "New Digest" download per scope (all unread, Starred, each
+/// Folder, each Feed) and the list of previous Digests. Downloading a "New
+/// Digest" entry creates the snapshot (an OPDS-only GET side effect, like
+/// marking Read; ADR 0003).
+async fn digests(State(core): State<Core>) -> Response {
+    let tree = match core.feed_tree().await {
+        Ok(tree) => tree,
+        Err(err) => return internal_error(err),
+    };
+    let now = core.now();
+    let mut catalog = Catalog::new(
+        "urn:rss-reader:digests",
+        "Digests",
+        Kind::Navigation,
+        "/opds/digests",
+        now,
+    );
+    let mut offer = |scope: DigestScope, label: &str| {
+        let href = format!(
+            "/opds/digests/new/{}/digest-{}.epub",
+            scope.slug(),
+            epub::file_stem(label)
+        );
+        catalog.entry(
+            Entry::new(
+                &format!("urn:rss-reader:new-digest:{}", scope.slug()),
+                &format!("New Digest: {label}"),
+                now,
+            )
+            .content("Download to create a Digest of the newest Articles here.")
+            .link(Link::epub(&href)),
+        );
+    };
+    offer(DigestScope::Unread, "All unread");
+    offer(DigestScope::Starred, "Starred");
+    for group in &tree.folders {
+        offer(DigestScope::Folder(group.folder.id), &group.folder.name);
+    }
+    let mut feeds: Vec<&FeedSummary> = tree
+        .folders
+        .iter()
+        .flat_map(|g| &g.feeds)
+        .chain(&tree.unfiled)
+        .collect();
+    feeds.sort_by_key(|f| f.title.to_lowercase());
+    for feed in feeds {
+        offer(DigestScope::Feed(feed.id), &feed.title);
+    }
+    catalog.entry(
+        Entry::new("urn:rss-reader:previous-digests", "Previous Digests", now)
+            .content("Download a Digest again, or mark all its Articles Read.")
+            .link(Link::catalog(
+                "subsection",
+                "/opds/digests/previous",
+                Kind::Navigation,
+            )),
+    );
+    catalog.into_response()
+}
+
+async fn previous_digests(State(core): State<Core>) -> Response {
+    let digests = match core.digests().await {
+        Ok(digests) => digests,
+        Err(err) => return internal_error(err),
+    };
+    let mut catalog = Catalog::new(
+        "urn:rss-reader:previous-digests",
+        "Previous Digests",
+        Kind::Navigation,
+        "/opds/digests/previous",
+        core.now(),
+    );
+    catalog.link(Link::catalog("up", "/opds/digests", Kind::Navigation));
+    // CrossPoint shows at most 62 entries; older Digests beyond that are
+    // still kept but not listed.
+    for digest in digests.iter().take(50) {
+        catalog.entry(
+            Entry::new(
+                &format!("urn:rss-reader:digest:{}", digest.id),
+                &digest.title(),
+                digest.created_at,
+            )
+            .content(&format!("{} Articles", digest.articles))
+            .link(Link::catalog(
+                "subsection",
+                &format!("/opds/digests/{}", digest.id),
+                Kind::Navigation,
+            )),
+        );
+    }
+    catalog.into_response()
+}
+
+async fn new_digest(
+    State(core): State<Core>,
+    Path((scope, _file)): Path<(String, String)>,
+) -> Response {
+    let Some(scope) = DigestScope::parse(&scope) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match core.create_digest(scope).await {
+        Ok(Some(id)) => send_digest(&core, id).await,
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(err) => internal_error(err),
+    }
+}
+
+/// One Digest: download it again, or mark all its Articles Read. Two entries
+/// because CrossPoint shows an entry as a download or a link, not both.
+async fn digest_page(State(core): State<Core>, Path(id): Path<Id>) -> Response {
+    match core.digest(id).await {
+        Ok(Some(digest)) => digest_catalog(&core, &digest),
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(err) => internal_error(err),
+    }
+}
+
+async fn mark_digest_read(State(core): State<Core>, Path(id): Path<Id>) -> Response {
+    let result = async {
+        let Some(digest) = core.digest(id).await? else {
+            return Ok(StatusCode::NOT_FOUND.into_response());
+        };
+        core.mark_digest_read(id).await?;
+        Ok(digest_catalog(&core, &digest))
+    };
+    result.await.unwrap_or_else(internal_error)
+}
+
+async fn digest_download(
+    State(core): State<Core>,
+    Path((id, _file)): Path<(Id, String)>,
+) -> Response {
+    send_digest(&core, id).await
+}
+
+async fn send_digest(core: &Core, id: Id) -> Response {
+    match core.digest_epub(id).await {
+        Ok(Some(file)) => (
+            [
+                (header::CONTENT_TYPE, "application/epub+zip".to_owned()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{}\"", file.file_name),
+                ),
+            ],
+            file.bytes,
+        )
+            .into_response(),
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(err) => internal_error(err),
+    }
+}
+
+fn digest_catalog(core: &Core, digest: &DigestSummary) -> Response {
+    let mut catalog = Catalog::new(
+        &format!("urn:rss-reader:digest:{}", digest.id),
+        &digest.title(),
+        Kind::Navigation,
+        &format!("/opds/digests/{}", digest.id),
+        core.now(),
+    );
+    catalog.link(Link::catalog(
+        "up",
+        "/opds/digests/previous",
+        Kind::Navigation,
+    ));
+    catalog.entry(
+        Entry::new(
+            &format!("urn:rss-reader:digest:{}:download", digest.id),
+            "Download",
+            digest.created_at,
+        )
+        .content(&format!("{} Articles", digest.articles))
+        .link(Link::epub(&format!(
+            "/opds/digests/{}/{}",
+            digest.id,
+            digest.file_name()
+        ))),
+    );
+    catalog.entry(
+        Entry::new(
+            &format!("urn:rss-reader:digest:{}:mark-read", digest.id),
+            "Mark all Read",
+            core.now(),
+        )
+        .content("Marks exactly this Digest's Articles Read.")
+        .link(Link::catalog(
+            "subsection",
+            &format!("/opds/digests/{}/mark-read", digest.id),
+            Kind::Navigation,
+        )),
+    );
+    catalog.into_response()
 }
 
 /// Downloaded, still-unread Articles. Each entry is a navigation link whose

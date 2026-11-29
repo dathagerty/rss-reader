@@ -20,6 +20,7 @@ struct FoldersPage {
 #[derive(Template)]
 #[template(path = "folder.html")]
 struct FolderPage {
+    as_of: chrono::DateTime<chrono::Utc>,
     folder: Folder,
     list: ArticleList,
 }
@@ -106,7 +107,11 @@ pub(super) async fn folder(
             return Ok(StatusCode::NOT_FOUND.into_response());
         };
         let list = state.core.folder_unread_articles(id, q.page()).await?;
-        Ok(render(FolderPage { folder, list }))
+        Ok(render(FolderPage {
+            as_of: state.core.now(),
+            folder,
+            list,
+        }))
     };
     result.await.unwrap_or_else(internal_error)
 }

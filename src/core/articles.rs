@@ -15,6 +15,7 @@ pub struct ArticleSummary {
     pub title: String,
     pub sort_at: DateTime<Utc>,
     pub is_read: bool,
+    pub is_starred: bool,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -29,6 +30,7 @@ pub struct Article {
     /// Sanitised HTML.
     pub feed_content: String,
     pub is_read: bool,
+    pub is_starred: bool,
 }
 
 /// One page of a newest-first Article list.
@@ -49,7 +51,8 @@ impl Page {
 }
 
 const SUMMARY_COLUMNS: &str = "a.id, a.feed_id, COALESCE(f.title_override, f.title) AS feed_title,
-                               a.title, a.sort_at, a.read_at IS NOT NULL AS is_read";
+                               a.title, a.sort_at, a.read_at IS NOT NULL AS is_read,
+                               a.starred_at IS NOT NULL AS is_starred";
 
 impl Core {
     pub async fn unread_articles(&self, page: Page) -> anyhow::Result<ArticleList> {
@@ -90,7 +93,8 @@ impl Core {
         Ok(sqlx::query_as(
             "SELECT a.id, a.feed_id, COALESCE(f.title_override, f.title) AS feed_title,
                     a.title, a.link, a.author,
-                    a.published_at, a.feed_content, a.read_at IS NOT NULL AS is_read
+                    a.published_at, a.feed_content, a.read_at IS NOT NULL AS is_read,
+                    a.starred_at IS NOT NULL AS is_starred
              FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.id = ?",
         )
         .bind(id)
@@ -98,18 +102,82 @@ impl Core {
         .await?)
     }
 
-    /// Mark Articles Read. Unknown ids are ignored.
-    pub async fn mark_read(&self, ids: &[Id]) -> anyhow::Result<()> {
+    pub async fn starred_articles(&self, page: Page) -> anyhow::Result<ArticleList> {
+        self.list_articles("a.starred_at IS NOT NULL", None, page)
+            .await
+    }
+
+    /// Mark Articles Read or unread. Unknown ids are ignored.
+    pub async fn set_read(&self, ids: &[Id], read: bool) -> anyhow::Result<()> {
         let now = self.clock.now();
+        let mut tx = self.db.begin().await?;
         for id in ids {
-            sqlx::query("UPDATE articles SET read_at = ? WHERE id = ? AND read_at IS NULL")
+            let sql = if read {
+                "UPDATE articles SET read_at = ? WHERE id = ? AND read_at IS NULL"
+            } else {
+                "UPDATE articles SET read_at = NULL WHERE ?1 IS NOT NULL AND id = ?2"
+            };
+            sqlx::query(sql)
                 .bind(now)
                 .bind(id)
-                .execute(&self.db)
+                .execute(&mut *tx)
                 .await?;
         }
+        tx.commit().await?;
         Ok(())
     }
+
+    /// Star or unstar Articles. Unknown ids are ignored.
+    pub async fn set_starred(&self, ids: &[Id], starred: bool) -> anyhow::Result<()> {
+        let now = self.clock.now();
+        let mut tx = self.db.begin().await?;
+        for id in ids {
+            let sql = if starred {
+                "UPDATE articles SET starred_at = ? WHERE id = ? AND starred_at IS NULL"
+            } else {
+                "UPDATE articles SET starred_at = NULL WHERE ?1 IS NOT NULL AND id = ?2"
+            };
+            sqlx::query(sql)
+                .bind(now)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Mark every unread Article in `scope` Read, but only those already
+    /// known at `as_of` (when the owner saw the list), so Articles arriving
+    /// in the meantime stay unread.
+    pub async fn mark_all_read(&self, scope: Scope, as_of: DateTime<Utc>) -> anyhow::Result<()> {
+        let (filter, param) = match scope {
+            Scope::Unread => ("1 = 1 OR ? IS NULL", None),
+            Scope::Feed(id) => ("feed_id = ?", Some(id)),
+            Scope::Folder(id) => (
+                "feed_id IN (SELECT id FROM feeds WHERE folder_id = ?)",
+                Some(id),
+            ),
+        };
+        let sql = format!(
+            "UPDATE articles SET read_at = ? WHERE read_at IS NULL AND first_seen_at <= ? AND ({filter})"
+        );
+        sqlx::query(AssertSqlSafe(sql))
+            .bind(self.clock.now())
+            .bind(as_of)
+            .bind(param)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+}
+
+/// Which Articles a bulk action applies to.
+#[derive(Debug, Clone, Copy)]
+pub enum Scope {
+    Unread,
+    Feed(Id),
+    Folder(Id),
 }
 
 fn paged(mut rows: Vec<ArticleSummary>, page: Page) -> ArticleList {

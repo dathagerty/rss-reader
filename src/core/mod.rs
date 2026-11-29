@@ -9,7 +9,7 @@ mod opml;
 mod search;
 
 pub use crate::discover::{Candidate, FeedFormat};
-pub use articles::{Article, ArticleList, ArticleSummary, Page};
+pub use articles::{Article, ArticleList, ArticleSummary, Page, Scope};
 pub use feeds::{AddFeed, Feed, FeedSettings, FeedSummary, SubscribeError};
 pub use folders::{FeedTree, Folder, FolderError, FolderGroup};
 pub use opml::{ImportError, ImportReport};

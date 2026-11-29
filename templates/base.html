@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}RSS Reader{% endblock %}</title>
   <script src="/static/htmx.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
   <style>
     :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
     body { max-width: 46rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
@@ -20,6 +21,9 @@
     .feed.failing .title::after { content: " ⚠"; color: #b00020; }
     .meta { color: GrayText; font-size: .875rem; display: block; }
     .article.read .title { color: GrayText; }
+    .article.starred .title::before, article.starred h1::before { content: "★ "; color: #c80; }
+    .article.selected { outline: 2px solid Highlight; outline-offset: 2px; }
+    .actions { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem 0; }
     .article-body img { max-width: 100%; height: auto; }
     nav.top { display: flex; gap: 1rem; align-items: baseline; }
     nav.top form.logout { margin-left: auto; }

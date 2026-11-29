@@ -3,5 +3,10 @@
 {% block content %}
 {% include "_nav.html" %}
 <h1>{{ folder.name }}</h1>
+<form class="mark-all-read" method="post" action="/mark-all-read">
+  <input type="hidden" name="scope" value="folder"><input type="hidden" name="id" value="{{ folder.id }}">
+  <input type="hidden" name="as_of" value="{{ as_of.to_rfc3339() }}">
+  <button type="submit">Mark all Read</button>
+</form>
 {% include "_article_list.html" %}
 {% endblock %}

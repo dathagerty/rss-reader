@@ -151,6 +151,28 @@ impl Core {
     }
 }
 
+impl Core {
+    /// Which of `ids` are Articles that exist.
+    pub async fn existing_article_ids(&self, ids: &[Id]) -> anyhow::Result<Vec<Id>> {
+        let mut found = Vec::new();
+        for id in ids {
+            if sqlx::query_as::<_, (Id,)>("SELECT id FROM articles WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&self.db)
+                .await?
+                .is_some()
+            {
+                found.push(*id);
+            }
+        }
+        Ok(found)
+    }
+
+    pub async fn agent_feed(&self, id: Id) -> anyhow::Result<Option<AgentFeed>> {
+        Ok(self.agent_feeds().await?.into_iter().find(|f| f.id == id))
+    }
+}
+
 fn hash(secret: &str) -> String {
     hex::encode(Sha256::digest(secret.as_bytes()))
 }

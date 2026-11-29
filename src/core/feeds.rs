@@ -5,8 +5,9 @@ use futures::StreamExt;
 use sqlx::{Sqlite, Transaction};
 
 use super::{Core, Id};
-use crate::fetch::{Conditional, FetchError, Validators};
-use crate::parse::{self, ParsedArticle};
+use crate::discover::{self, Candidate};
+use crate::fetch::{Conditional, FetchError, Fetched, Validators};
+use crate::parse::{self, ParsedArticle, ParsedFeed};
 
 /// Consecutive failed polls after which a Feed is flagged as failing.
 const FAILING_THRESHOLD: i64 = 3;
@@ -39,6 +40,8 @@ pub enum SubscribeError {
     Fetch(#[from] FetchError),
     #[error("{url} is not an RSS, Atom, or JSON feed")]
     NotAFeed { url: String },
+    #[error("No feeds found at {url}")]
+    NoFeedsFound { url: String },
     #[error(transparent)]
     Other(#[from] anyhow::Error),
 }
@@ -49,25 +52,73 @@ impl From<sqlx::Error> for SubscribeError {
     }
 }
 
+/// Result of adding a Feed from an arbitrary URL.
+pub enum AddFeed {
+    Subscribed(Id),
+    /// The URL is a page advertising several feeds; the owner picks one.
+    /// Ordered with the default choice (RSS) first.
+    Choose(Vec<Candidate>),
+}
+
 impl Core {
+    /// Add a Feed from any URL: a feed itself, or a page advertising feeds.
+    /// A single advertised feed is subscribed to directly.
+    pub async fn add_feed(&self, url: &str) -> Result<AddFeed, SubscribeError> {
+        if let Some(id) = self.feed_id_by_url(url).await? {
+            self.refresh_feed(id).await?;
+            return Ok(AddFeed::Subscribed(id));
+        }
+        let fetched = self.fetcher.get(url).await?;
+        if let Ok(parsed) = parse::syndication(&fetched.body, &fetched.url) {
+            return Ok(AddFeed::Subscribed(
+                self.insert_feed(url, &fetched, parsed).await?,
+            ));
+        }
+        let html = String::from_utf8_lossy(&fetched.body);
+        let mut candidates = discover::feed_links(&html, &fetched.url);
+        match candidates.len() {
+            0 => Err(SubscribeError::NoFeedsFound {
+                url: url.to_owned(),
+            }),
+            1 => Ok(AddFeed::Subscribed(
+                self.subscribe(&candidates.remove(0).url).await?,
+            )),
+            _ => Ok(AddFeed::Choose(candidates)),
+        }
+    }
+
     /// Follow the feed at `url` and store its Articles. Subscribing to a Feed
     /// that is already followed refreshes it.
     pub async fn subscribe(&self, url: &str) -> Result<Id, SubscribeError> {
-        if let Some((id,)) = sqlx::query_as::<_, (Id,)>("SELECT id FROM feeds WHERE url = ?")
-            .bind(url)
-            .fetch_optional(&self.db)
-            .await?
-        {
+        if let Some(id) = self.feed_id_by_url(url).await? {
             self.refresh_feed(id).await?;
             return Ok(id);
         }
-
         let fetched = self.fetcher.get(url).await?;
         let parsed = parse::syndication(&fetched.body, &fetched.url).map_err(|_| {
             SubscribeError::NotAFeed {
                 url: url.to_owned(),
             }
         })?;
+        Ok(self.insert_feed(url, &fetched, parsed).await?)
+    }
+
+    async fn feed_id_by_url(&self, url: &str) -> Result<Option<Id>, sqlx::Error> {
+        Ok(
+            sqlx::query_as::<_, (Id,)>("SELECT id FROM feeds WHERE url = ?")
+                .bind(url)
+                .fetch_optional(&self.db)
+                .await?
+                .map(|(id,)| id),
+        )
+    }
+
+    async fn insert_feed(
+        &self,
+        url: &str,
+        fetched: &Fetched,
+        parsed: ParsedFeed,
+    ) -> Result<Id, sqlx::Error> {
         let now = self.clock.now();
         let title = parsed.title.unwrap_or_else(|| fallback_title(url));
         let next_poll = now + self.default_interval();

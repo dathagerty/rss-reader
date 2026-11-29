@@ -3,7 +3,7 @@
 {% include "_nav.html" %}
 <h1>Unread</h1>
 <form class="inline" method="post" action="/feeds">
-  <input type="url" name="url" placeholder="Feed URL" required value="{{ url }}">
+  <input type="url" name="url" placeholder="Feed or website URL" required value="{{ url }}">
   <button type="submit">Subscribe</button>
 </form>
 {% if let Some(error) = error %}<p class="error">{{ error }}</p>{% endif %}

@@ -7,7 +7,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
 use super::{WebState, internal_error, render};
-use crate::core::{Article, ArticleList, Feed, FeedSummary, Id, Page, SubscribeError};
+use crate::core::{
+    AddFeed, Article, ArticleList, Candidate, Feed, FeedSummary, Id, Page, SubscribeError,
+};
 
 #[derive(Deserialize)]
 pub(super) struct PageQuery {
@@ -42,6 +44,13 @@ struct ArticlePage {
     article: Article,
 }
 
+#[derive(Template)]
+#[template(path = "choose_feed.html")]
+struct ChooseFeedPage {
+    page_url: String,
+    candidates: Vec<Candidate>,
+}
+
 #[derive(Deserialize)]
 pub(super) struct SubscribeForm {
     url: String,
@@ -72,8 +81,12 @@ pub(super) async fn subscribe(
     Form(form): Form<SubscribeForm>,
 ) -> Response {
     let url = form.url.trim().to_owned();
-    match state.core.subscribe(&url).await {
-        Ok(id) => Redirect::to(&format!("/feeds/{id}")).into_response(),
+    match state.core.add_feed(&url).await {
+        Ok(AddFeed::Subscribed(id)) => Redirect::to(&format!("/feeds/{id}")).into_response(),
+        Ok(AddFeed::Choose(candidates)) => render(ChooseFeedPage {
+            page_url: url,
+            candidates,
+        }),
         Err(SubscribeError::Other(err)) => internal_error(err),
         Err(err) => match home_page(&state, Page(1), url, Some(err.to_string())).await {
             Ok(page) => (StatusCode::UNPROCESSABLE_ENTITY, page).into_response(),

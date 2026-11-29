@@ -5,8 +5,9 @@ mod articles;
 pub mod auth;
 mod feeds;
 
+pub use crate::discover::{Candidate, FeedFormat};
 pub use articles::{Article, ArticleList, ArticleSummary, Page};
-pub use feeds::{Feed, FeedSummary, SubscribeError};
+pub use feeds::{AddFeed, Feed, FeedSummary, SubscribeError};
 
 use std::sync::Arc;
 

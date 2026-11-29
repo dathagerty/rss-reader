@@ -43,6 +43,7 @@ impl App {
     /// The server calls this periodically; tests call it after moving the clock.
     pub async fn run_due_work(&self) -> anyhow::Result<()> {
         self.core.refresh_due_feeds().await?;
+        self.core.apply_retention_if_due().await?;
         self.core.purge_expired_sessions().await
     }
 

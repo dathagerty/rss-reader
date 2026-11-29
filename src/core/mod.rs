@@ -10,6 +10,7 @@ mod feeds;
 mod folders;
 mod opml;
 mod publications;
+mod retention;
 mod search;
 
 pub use crate::discover::{Candidate, FeedFormat};
@@ -38,6 +39,7 @@ pub struct Core {
     atproto: AtClient,
     settings: Arc<Settings>,
     verified_password: Arc<std::sync::Mutex<Option<VerifiedPassword>>>,
+    last_retention: Arc<std::sync::Mutex<Option<chrono::DateTime<chrono::Utc>>>>,
 }
 
 /// Fingerprint of a recently verified password and when that expires.
@@ -49,6 +51,8 @@ struct Settings {
     fetch_concurrency: usize,
     epub_image_budget_bytes: usize,
     epub_cache_dir: std::path::PathBuf,
+    retention_days: u32,
+    unread_cap_per_feed: u32,
 }
 
 impl Core {
@@ -79,8 +83,11 @@ impl Core {
                 fetch_concurrency: config.fetch_concurrency.max(1),
                 epub_image_budget_bytes: config.epub_image_budget_bytes,
                 epub_cache_dir: data_dir.join("epub-cache"),
+                retention_days: config.retention_days,
+                unread_cap_per_feed: config.unread_cap_per_feed,
             }),
             verified_password: Arc::default(),
+            last_retention: Arc::default(),
         };
         core.index_missing_articles().await?;
         Ok(core)

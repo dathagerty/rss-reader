@@ -3,7 +3,7 @@
 //! Authenticated with HTTP Basic (any username, the owner password). EPUB is
 //! the only acquisition format CrossPoint downloads. CrossPoint keeps at most
 //! 62 entries per feed, so list pages must stay below that (they use the
-//! core's page size of 50).
+//! core's page size of 50). Read Articles are only listed under Starred.
 
 mod atom;
 
@@ -14,9 +14,10 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use base64::Engine;
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
-use crate::core::{Core, Id, Page};
+use crate::core::{ArticleList, Core, FeedSummary, Id, Page};
 use crate::epub;
 use atom::{Catalog, Entry, Kind, Link};
 
@@ -26,6 +27,13 @@ pub fn router(core: Core) -> Router {
     Router::new()
         .route("/opds", get(root))
         .route("/opds/unread", get(unread))
+        .route("/opds/starred", get(starred))
+        .route("/opds/folders", get(folders))
+        .route("/opds/folders/{folder}", get(folder))
+        .route("/opds/feeds/{id}", get(feed))
+        .route("/opds/feeds/{id}/cover.jpg", get(cover))
+        .route("/opds/search", get(search))
+        .route("/opds/search.xml", get(search_description))
         .route("/opds/articles/{id}/{file}", get(download))
         .route("/opds/mark-read", get(mark_read_list))
         .route("/opds/mark-read/{id}", get(mark_read))
@@ -77,144 +85,271 @@ struct PageQuery {
     page: Option<u32>,
 }
 
+impl PageQuery {
+    fn page(&self) -> Page {
+        Page(self.page.unwrap_or(1).max(1))
+    }
+}
+
 async fn root(State(core): State<Core>) -> Response {
+    let now = core.now();
     let mut catalog = Catalog::new(
         "urn:rss-reader:root",
         "RSS Reader",
         Kind::Navigation,
         "/opds",
-        core.now(),
+        now,
     );
-    catalog.entry(
-        Entry::new("urn:rss-reader:unread", "Unread", core.now())
-            .content("Unread Articles from every Feed, newest first.")
-            .link(Link::catalog(
-                "subsection",
-                "/opds/unread",
-                Kind::Acquisition,
-            )),
-    );
-    catalog.entry(
-        Entry::new("urn:rss-reader:mark-read", "Mark read", core.now())
-            .content("Articles you downloaded; open one to mark it Read.")
-            .link(Link::catalog(
-                "subsection",
-                "/opds/mark-read",
-                Kind::Navigation,
-            )),
-    );
+    let section = |id: &str, title: &str, text: &str, href: &str, kind: Kind| {
+        Entry::new(id, title, now)
+            .content(text)
+            .link(Link::catalog("subsection", href, kind))
+    };
+    catalog.entry(section(
+        "urn:rss-reader:unread",
+        "Unread",
+        "Unread Articles from every Feed, newest first.",
+        "/opds/unread",
+        Kind::Acquisition,
+    ));
+    catalog.entry(section(
+        "urn:rss-reader:starred",
+        "Starred",
+        "Articles you Starred.",
+        "/opds/starred",
+        Kind::Acquisition,
+    ));
+    catalog.entry(section(
+        "urn:rss-reader:folders",
+        "Folders",
+        "Browse by Folder and Feed.",
+        "/opds/folders",
+        Kind::Navigation,
+    ));
+    catalog.entry(section(
+        "urn:rss-reader:mark-read",
+        "Mark read",
+        "Articles you downloaded; open one to mark it Read.",
+        "/opds/mark-read",
+        Kind::Navigation,
+    ));
     catalog.into_response()
 }
 
 async fn unread(State(core): State<Core>, Query(q): Query<PageQuery>) -> Response {
-    let page = Page(q.page.unwrap_or(1).max(1));
-    let list = match core.unread_articles(page).await {
-        Ok(list) => list,
+    match core.unread_articles(q.page()).await {
+        Ok(list) => article_catalog(
+            &core,
+            "urn:rss-reader:unread",
+            "Unread",
+            "/opds/unread",
+            list,
+        ),
+        Err(err) => internal_error(err),
+    }
+}
+
+async fn starred(State(core): State<Core>, Query(q): Query<PageQuery>) -> Response {
+    match core.starred_articles(q.page()).await {
+        Ok(list) => article_catalog(
+            &core,
+            "urn:rss-reader:starred",
+            "Starred",
+            "/opds/starred",
+            list,
+        ),
+        Err(err) => internal_error(err),
+    }
+}
+
+async fn folders(State(core): State<Core>) -> Response {
+    let tree = match core.feed_tree().await {
+        Ok(tree) => tree,
         Err(err) => return internal_error(err),
     };
+    let now = core.now();
     let mut catalog = Catalog::new(
-        "urn:rss-reader:unread",
-        "Unread",
-        Kind::Acquisition,
-        &page_href("/opds/unread", page.0),
-        core.now(),
+        "urn:rss-reader:folders",
+        "Folders",
+        Kind::Navigation,
+        "/opds/folders",
+        now,
     );
-    if page.0 > 1 {
-        catalog.link(Link::catalog(
-            "previous",
-            &page_href("/opds/unread", page.0 - 1),
-            Kind::Acquisition,
-        ));
-    }
-    if list.has_more {
-        catalog.link(Link::catalog(
-            "next",
-            &page_href("/opds/unread", page.0 + 1),
-            Kind::Acquisition,
-        ));
-    }
-    for article in list.articles {
-        let href = format!(
-            "/opds/articles/{}/{}.epub",
-            article.id,
-            epub::file_stem(&article.title)
-        );
+    for group in &tree.folders {
         catalog.entry(
             Entry::new(
-                &format!("urn:rss-reader:article:{}", article.id),
-                &article.title,
-                article.sort_at,
+                &format!("urn:rss-reader:folder:{}", group.folder.id),
+                &group.folder.name,
+                now,
             )
-            .content(&article.feed_title)
-            .link(Link::epub(&href)),
+            .content(&format!("{} unread", group.unread))
+            .link(Link::catalog(
+                "subsection",
+                &format!("/opds/folders/{}", group.folder.id),
+                Kind::Navigation,
+            )),
+        );
+    }
+    if !tree.unfiled.is_empty() {
+        let unread: i64 = tree.unfiled.iter().map(|f| f.unread).sum();
+        catalog.entry(
+            Entry::new("urn:rss-reader:folder:unfiled", "Unfiled", now)
+                .content(&format!("{unread} unread"))
+                .link(Link::catalog(
+                    "subsection",
+                    "/opds/folders/unfiled",
+                    Kind::Navigation,
+                )),
         );
     }
     catalog.into_response()
 }
 
-/// Downloaded, still-unread Articles. Each entry is a navigation link whose
-/// GET marks the Article Read (ADR 0003): e-readers can only follow GETs, and
-/// CrossPoint shows an entry as either a download or a link, never both.
-async fn mark_read_list(State(core): State<Core>, Query(q): Query<PageQuery>) -> Response {
-    mark_read_page(&core, Page(q.page.unwrap_or(1).max(1))).await
-}
-
-async fn mark_read(State(core): State<Core>, Path(id): Path<Id>) -> Response {
-    if let Err(err) = core.set_read(&[id], true).await {
-        return internal_error(err);
-    }
-    // Answer with the refreshed list rather than a redirect: one round trip
-    // less on a slow device.
-    mark_read_page(&core, Page(1)).await
-}
-
-async fn mark_read_page(core: &Core, page: Page) -> Response {
-    let list = match core.downloaded_unread(page).await {
-        Ok(list) => list,
+/// The Feeds of one Folder (or the unfiled ones).
+async fn folder(State(core): State<Core>, Path(folder): Path<String>) -> Response {
+    let tree = match core.feed_tree().await {
+        Ok(tree) => tree,
         Err(err) => return internal_error(err),
     };
-    let base = "/opds/mark-read";
+    let (name, feeds): (String, &[FeedSummary]) = if folder == "unfiled" {
+        ("Unfiled".into(), &tree.unfiled)
+    } else {
+        match tree
+            .folders
+            .iter()
+            .find(|g| g.folder.id.to_string() == folder)
+        {
+            Some(group) => (group.folder.name.clone(), &group.feeds),
+            None => return StatusCode::NOT_FOUND.into_response(),
+        }
+    };
+    let now = core.now();
     let mut catalog = Catalog::new(
-        "urn:rss-reader:mark-read",
-        "Mark read",
+        &format!("urn:rss-reader:folder:{folder}"),
+        &name,
         Kind::Navigation,
-        &page_href(base, page.0),
-        core.now(),
+        &format!("/opds/folders/{folder}"),
+        now,
     );
-    if page.0 > 1 {
-        catalog.link(Link::catalog(
-            "previous",
-            &page_href(base, page.0 - 1),
-            Kind::Navigation,
-        ));
-    }
-    if list.has_more {
-        catalog.link(Link::catalog(
-            "next",
-            &page_href(base, page.0 + 1),
-            Kind::Navigation,
-        ));
-    }
-    for article in list.articles {
+    catalog.link(Link::catalog("up", "/opds/folders", Kind::Navigation));
+    for feed in feeds {
         catalog.entry(
             Entry::new(
-                &format!("urn:rss-reader:mark-read:{}", article.id),
-                &article.title,
-                article.sort_at,
+                &format!("urn:rss-reader:feed:{}", feed.id),
+                &feed.title,
+                now,
             )
-            .content(&format!("Mark Read · {}", article.feed_title))
+            .content(&format!("{} unread", feed.unread))
             .link(Link::catalog(
                 "subsection",
-                &format!("/opds/mark-read/{}", article.id),
-                Kind::Navigation,
+                &format!("/opds/feeds/{}", feed.id),
+                Kind::Acquisition,
             )),
         );
     }
     catalog.into_response()
 }
 
-fn page_href(base: &str, page: u32) -> String {
-    format!("{base}?page={page}")
+/// A Feed's unread Articles.
+async fn feed(
+    State(core): State<Core>,
+    Path(id): Path<Id>,
+    Query(q): Query<PageQuery>,
+) -> Response {
+    let result = async {
+        let Some(feed) = core.feed(id).await? else {
+            return Ok(StatusCode::NOT_FOUND.into_response());
+        };
+        let list = core.feed_unread_articles(id, q.page()).await?;
+        Ok(article_catalog(
+            &core,
+            &format!("urn:rss-reader:feed:{id}"),
+            &feed.title,
+            &format!("/opds/feeds/{id}"),
+            list,
+        ))
+    };
+    result.await.unwrap_or_else(internal_error)
+}
+
+async fn cover(State(core): State<Core>, Path(id): Path<Id>) -> Response {
+    match core.feed_cover(id).await {
+        Ok(Some(jpeg)) => (
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "private, max-age=86400"),
+            ],
+            jpeg,
+        )
+            .into_response(),
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(err) => internal_error(err),
+    }
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    #[serde(default)]
+    q: String,
+    page: Option<u32>,
+}
+
+/// Search results, limited to what the catalog shows (unread or Starred).
+async fn search(State(core): State<Core>, Query(q): Query<SearchQuery>) -> Response {
+    let page = Page(q.page.unwrap_or(1).max(1));
+    let results = match core.search(&q.q, page, true).await {
+        Ok(results) => results,
+        Err(err) => return internal_error(err),
+    };
+    let base = format!("/opds/search?q={}", urlencode(&q.q));
+    let mut catalog = Catalog::new(
+        "urn:rss-reader:search",
+        &format!("Search: {}", q.q),
+        Kind::Acquisition,
+        &format!("{base}&page={}", page.0),
+        core.now(),
+    );
+    if page.0 > 1 {
+        catalog.link(Link::catalog(
+            "previous",
+            &format!("{base}&page={}", page.0 - 1),
+            Kind::Acquisition,
+        ));
+    }
+    if results.has_more {
+        catalog.link(Link::catalog(
+            "next",
+            &format!("{base}&page={}", page.0 + 1),
+            Kind::Acquisition,
+        ));
+    }
+    for hit in results.hits {
+        catalog.entry(article_entry(&ArticleRef {
+            id: hit.id,
+            feed_id: hit.feed_id,
+            title: &hit.title,
+            feed_title: &hit.feed_title,
+            sort_at: hit.sort_at,
+            feed_has_icon: hit.feed_has_icon,
+        }));
+    }
+    catalog.into_response()
+}
+
+async fn search_description() -> Response {
+    (
+        [(header::CONTENT_TYPE, "application/opensearchdescription+xml")],
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">
+  <ShortName>RSS Reader</ShortName>
+  <Description>Search unread and Starred Articles</Description>
+  <InputEncoding>UTF-8</InputEncoding>
+  <OutputEncoding>UTF-8</OutputEncoding>
+  <Url type="application/atom+xml;profile=opds-catalog;kind=acquisition" template="/opds/search?q={searchTerms}"/>
+</OpenSearchDescription>
+"#,
+    )
+        .into_response()
 }
 
 /// Per-Article EPUB. The file segment is cosmetic (CrossPoint names the
@@ -240,6 +375,130 @@ async fn download(State(core): State<Core>, Path((id, _file)): Path<(Id, String)
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(err) => internal_error(err),
     }
+}
+
+/// Downloaded, still-unread Articles. Each entry is a navigation link whose
+/// GET marks the Article Read (ADR 0003): e-readers can only follow GETs, and
+/// CrossPoint shows an entry as either a download or a link, never both.
+async fn mark_read_list(State(core): State<Core>, Query(q): Query<PageQuery>) -> Response {
+    mark_read_page(&core, q.page()).await
+}
+
+async fn mark_read(State(core): State<Core>, Path(id): Path<Id>) -> Response {
+    if let Err(err) = core.set_read(&[id], true).await {
+        return internal_error(err);
+    }
+    // Answer with the refreshed list rather than a redirect: one round trip
+    // less on a slow device.
+    mark_read_page(&core, Page(1)).await
+}
+
+async fn mark_read_page(core: &Core, page: Page) -> Response {
+    let list = match core.downloaded_unread(page).await {
+        Ok(list) => list,
+        Err(err) => return internal_error(err),
+    };
+    let base = "/opds/mark-read";
+    let mut catalog = Catalog::new(
+        "urn:rss-reader:mark-read",
+        "Mark read",
+        Kind::Navigation,
+        &page_href(base, page.0),
+        core.now(),
+    );
+    paginate(&mut catalog, base, &list, Kind::Navigation);
+    for article in list.articles {
+        catalog.entry(
+            Entry::new(
+                &format!("urn:rss-reader:mark-read:{}", article.id),
+                &article.title,
+                article.sort_at,
+            )
+            .content(&format!("Mark Read · {}", article.feed_title))
+            .link(Link::catalog(
+                "subsection",
+                &format!("/opds/mark-read/{}", article.id),
+                Kind::Navigation,
+            )),
+        );
+    }
+    catalog.into_response()
+}
+
+/// An acquisition feed of Articles with pagination.
+fn article_catalog(core: &Core, id: &str, title: &str, base: &str, list: ArticleList) -> Response {
+    let mut catalog = Catalog::new(
+        id,
+        title,
+        Kind::Acquisition,
+        &page_href(base, list.page.0),
+        core.now(),
+    );
+    paginate(&mut catalog, base, &list, Kind::Acquisition);
+    for a in &list.articles {
+        catalog.entry(article_entry(&ArticleRef {
+            id: a.id,
+            feed_id: a.feed_id,
+            title: &a.title,
+            feed_title: &a.feed_title,
+            sort_at: a.sort_at,
+            feed_has_icon: a.feed_has_icon,
+        }));
+    }
+    catalog.into_response()
+}
+
+fn paginate(catalog: &mut Catalog, base: &str, list: &ArticleList, kind: Kind) {
+    if list.page.0 > 1 {
+        catalog.link(Link::catalog(
+            "previous",
+            &page_href(base, list.page.0 - 1),
+            kind,
+        ));
+    }
+    if list.has_more {
+        catalog.link(Link::catalog(
+            "next",
+            &page_href(base, list.page.0 + 1),
+            kind,
+        ));
+    }
+}
+
+struct ArticleRef<'a> {
+    id: Id,
+    feed_id: Id,
+    title: &'a str,
+    feed_title: &'a str,
+    sort_at: DateTime<Utc>,
+    feed_has_icon: bool,
+}
+
+/// An Article entry: one EPUB acquisition, plus the Feed icon as cover.
+fn article_entry(a: &ArticleRef) -> Entry {
+    let href = format!("/opds/articles/{}/{}.epub", a.id, epub::file_stem(a.title));
+    let mut entry = Entry::new(
+        &format!("urn:rss-reader:article:{}", a.id),
+        a.title,
+        a.sort_at,
+    )
+    .content(a.feed_title)
+    .link(Link::epub(&href));
+    if a.feed_has_icon {
+        let cover = format!("/opds/feeds/{}/cover.jpg", a.feed_id);
+        entry = entry
+            .link(Link::image("http://opds-spec.org/image", &cover))
+            .link(Link::image("http://opds-spec.org/image/thumbnail", &cover));
+    }
+    entry
+}
+
+fn page_href(base: &str, page: u32) -> String {
+    format!("{base}?page={page}")
+}
+
+fn urlencode(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
 fn internal_error(err: anyhow::Error) -> Response {

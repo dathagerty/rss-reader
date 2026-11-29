@@ -61,6 +61,36 @@ impl Core {
         Ok(Some(EpubFile { file_name, bytes }))
     }
 
+    /// The Feed's icon prepared as a small grayscale JPEG for e-reader
+    /// covers, cached on disk per icon URL.
+    pub async fn feed_cover(&self, feed_id: Id) -> anyhow::Result<Option<Vec<u8>>> {
+        let icon: Option<(Option<String>,)> =
+            sqlx::query_as("SELECT icon_url FROM feeds WHERE id = ?")
+                .bind(feed_id)
+                .fetch_optional(&self.db)
+                .await?;
+        let Some((Some(icon_url),)) = icon else {
+            return Ok(None);
+        };
+        let key = &hex::encode(Sha256::digest(icon_url.as_bytes()))[..16];
+        let dir = self.settings.epub_cache_dir.with_file_name("cover-cache");
+        let path = dir.join(format!("{feed_id}-{key}.jpg"));
+        if let Ok(bytes) = tokio::fs::read(&path).await {
+            return Ok(Some(bytes));
+        }
+        let Ok(fetched) = self.fetcher.get(&icon_url).await else {
+            return Ok(None);
+        };
+        let Ok(Some(jpeg)) =
+            tokio::task::spawn_blocking(move || images::for_eink(&fetched.body)).await
+        else {
+            return Ok(None);
+        };
+        tokio::fs::create_dir_all(&dir).await?;
+        tokio::fs::write(&path, &jpeg).await?;
+        Ok(Some(jpeg))
+    }
+
     /// Delete cached EPUBs of an Article (all versions).
     pub(super) async fn remove_cached_epubs(&self, id: Id) {
         let prefix = format!("{id}-");

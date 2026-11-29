@@ -9,6 +9,7 @@ mod extraction;
 mod feeds;
 mod folders;
 mod opml;
+mod publications;
 mod search;
 
 pub use crate::discover::{Candidate, FeedFormat};
@@ -27,12 +28,14 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use crate::clock::Clock;
 use crate::config::Config;
 use crate::fetch::Fetcher;
+use crate::standard_site::AtClient;
 
 #[derive(Clone)]
 pub struct Core {
     db: SqlitePool,
     clock: Arc<dyn Clock>,
     fetcher: Fetcher,
+    atproto: AtClient,
     settings: Arc<Settings>,
     verified_password: Arc<std::sync::Mutex<Option<VerifiedPassword>>>,
 }
@@ -59,12 +62,18 @@ impl Core {
             .foreign_keys(true);
         let db = SqlitePool::connect_with(options).await?;
         sqlx::migrate!().run(&db).await?;
+        let fetcher = Fetcher::new(std::time::Duration::from_secs(
+            config.fetch_timeout_seconds.max(1),
+        ));
         let core = Core {
             db,
             clock,
-            fetcher: Fetcher::new(std::time::Duration::from_secs(
-                config.fetch_timeout_seconds.max(1),
-            )),
+            fetcher: fetcher.clone(),
+            atproto: AtClient::new(
+                fetcher,
+                &config.plc_directory_url,
+                &config.handle_resolver_url,
+            ),
             settings: Arc::new(Settings {
                 default_poll_interval_minutes: config.default_poll_interval_minutes.max(1),
                 fetch_concurrency: config.fetch_concurrency.max(1),

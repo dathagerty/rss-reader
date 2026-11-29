@@ -5,7 +5,7 @@ use futures::StreamExt;
 use sqlx::{Sqlite, Transaction};
 
 use super::{Core, Id, search};
-use crate::discover::{self, Candidate};
+use crate::discover::{self, Candidate, FeedFormat};
 use crate::fetch::{Conditional, FetchError, Fetched, Validators};
 use crate::parse::{self, ParsedArticle, ParsedFeed};
 
@@ -57,6 +57,8 @@ pub enum SubscribeError {
     NotAFeed { url: String },
     #[error("No feeds found at {url}")]
     NoFeedsFound { url: String },
+    #[error("standard.site: {0}")]
+    Publication(#[from] crate::standard_site::AtError),
     #[error(transparent)]
     Other(#[from] anyhow::Error),
 }
@@ -89,6 +91,31 @@ impl Core {
     /// Add a Feed from any URL: a feed itself, or a page advertising feeds.
     /// A single advertised feed is subscribed to directly.
     pub async fn add_feed(&self, url: &str) -> Result<AddFeed, SubscribeError> {
+        let url = url.trim();
+        if url.starts_with("at://") {
+            return Ok(AddFeed::Subscribed(self.subscribe(url).await?));
+        }
+        if let Some(actor) = as_handle(url) {
+            let mut publications = self.atproto.publications_of(actor).await?;
+            return match publications.len() {
+                0 => Err(SubscribeError::NoFeedsFound {
+                    url: url.to_owned(),
+                }),
+                1 => Ok(AddFeed::Subscribed(
+                    self.subscribe(&publications.remove(0).uri).await?,
+                )),
+                _ => Ok(AddFeed::Choose(
+                    publications
+                        .into_iter()
+                        .map(|p| Candidate {
+                            url: p.uri,
+                            title: Some(p.name),
+                            format: FeedFormat::StandardSite,
+                        })
+                        .collect(),
+                )),
+            };
+        }
         if let Some(id) = self.feed_id_by_url(url).await? {
             self.resubscribe(id).await?;
             self.refresh_feed(id).await?;
@@ -102,6 +129,9 @@ impl Core {
         }
         let html = String::from_utf8_lossy(&fetched.body);
         let mut candidates = discover::feed_links(&html, &fetched.url);
+        if let Some(publication) = self.advertised_publication(&fetched.url).await {
+            candidates.push(publication);
+        }
         match candidates.len() {
             0 => Err(SubscribeError::NoFeedsFound {
                 url: url.to_owned(),
@@ -120,6 +150,9 @@ impl Core {
             self.resubscribe(id).await?;
             self.refresh_feed(id).await?;
             return Ok(id);
+        }
+        if url.starts_with("at://") {
+            return self.subscribe_publication(url).await;
         }
         let fetched = self.fetcher.get(url).await?;
         let parsed = parse::syndication(&fetched.body, &fetched.url).map_err(|_| {
@@ -315,6 +348,9 @@ impl Core {
     }
 
     async fn fetch_and_store(&self, feed: &PollState) -> Result<(), SubscribeError> {
+        if feed.kind == KIND_STANDARD_SITE {
+            return self.refresh_publication(feed.id, &feed.url).await;
+        }
         let validators = Validators {
             etag: feed.etag.clone(),
             last_modified: feed.last_modified.clone(),
@@ -388,7 +424,7 @@ impl Core {
 
     async fn poll_state(&self, id: Id) -> anyhow::Result<Option<PollState>> {
         Ok(sqlx::query_as(
-            "SELECT id, url, etag, last_modified, poll_interval_minutes, consecutive_failures
+            "SELECT id, url, kind, etag, last_modified, poll_interval_minutes, consecutive_failures
              FROM feeds WHERE id = ?",
         )
         .bind(id)
@@ -396,7 +432,7 @@ impl Core {
         .await?)
     }
 
-    fn default_interval(&self) -> Duration {
+    pub(super) fn default_interval(&self) -> Duration {
         Duration::minutes(self.settings.default_poll_interval_minutes.into())
     }
 
@@ -409,9 +445,10 @@ impl Core {
 }
 
 #[derive(sqlx::FromRow)]
-struct PollState {
+pub(super) struct PollState {
     id: Id,
     url: String,
+    kind: String,
     etag: Option<String>,
     last_modified: Option<String>,
     poll_interval_minutes: Option<i64>,
@@ -425,7 +462,7 @@ fn backoff(interval: Duration, failures: i64) -> Duration {
     (interval * factor).min(MAX_BACKOFF)
 }
 
-async fn store_articles(
+pub(super) async fn store_articles(
     tx: &mut Transaction<'_, Sqlite>,
     feed_id: Id,
     articles: Vec<ParsedArticle>,
@@ -440,7 +477,8 @@ async fn store_articles(
                                    updated_at, feed_content, first_seen_at, sort_at,
                                    extraction_status)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-                     (SELECT CASE WHEN extract_content THEN 'pending' END FROM feeds WHERE id = ?1))
+                     (SELECT CASE WHEN extract_content AND ?3 IS NOT NULL THEN 'pending' END
+                      FROM feeds WHERE id = ?1))
              ON CONFLICT (feed_id, identity_key) DO UPDATE SET
                 link = excluded.link, title = excluded.title, author = excluded.author,
                 published_at = excluded.published_at, updated_at = excluded.updated_at,
@@ -464,6 +502,18 @@ async fn store_articles(
         search::index_article(tx, id, &article.title, best).await?;
     }
     Ok(())
+}
+
+pub(super) const KIND_STANDARD_SITE: &str = "standard_site";
+
+/// `@alice.example` or a bare domain-like handle (no scheme, no path).
+fn as_handle(input: &str) -> Option<&str> {
+    let handle = input.strip_prefix('@').unwrap_or(input);
+    let looks_like_domain = handle.contains('.')
+        && !handle.contains("://")
+        && !handle.contains('/')
+        && !handle.contains(char::is_whitespace);
+    (input.starts_with('@') || (looks_like_domain && !input.contains(':'))).then_some(handle)
 }
 
 fn fallback_title(url: &str) -> String {

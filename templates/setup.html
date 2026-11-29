@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Set password{% endblock %}
+{% block content %}
+<h1>Welcome</h1>
+<p>Choose the password that protects this instance (web, OPDS, and administration).</p>
+{% if let Some(error) = error %}<p class="error">{{ error }}</p>{% endif %}
+<form class="stack" method="post" action="/setup">
+  <label>Password <input type="password" name="password" autocomplete="new-password" required minlength="8"></label>
+  <label>Confirm <input type="password" name="confirm" autocomplete="new-password" required minlength="8"></label>
+  <button type="submit">Set password</button>
+</form>
+{% endblock %}

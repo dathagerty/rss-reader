@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}RSS Reader{% endblock %}</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+    form.stack { display: grid; gap: .75rem; max-width: 20rem; }
+    .error { color: #b00020; }
+  </style>
+</head>
+<body>
+{% block content %}{% endblock %}
+</body>
+</html>

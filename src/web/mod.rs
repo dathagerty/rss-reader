@@ -1,0 +1,71 @@
+//! Server-rendered web UI.
+
+mod auth;
+mod csrf;
+
+use std::sync::Arc;
+
+use askama::Template;
+use axum::Router;
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
+use axum::middleware::{self, Next};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+
+use crate::config::Config;
+use crate::core::Core;
+
+#[derive(Clone)]
+struct WebState {
+    core: Core,
+    config: Arc<Config>,
+}
+
+pub fn router(core: Core, config: Arc<Config>) -> Router {
+    let state = WebState { core, config };
+    let authenticated = Router::new()
+        .route("/", get(home))
+        .route("/logout", post(auth::log_out))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_session,
+        ));
+    Router::new()
+        .route("/setup", get(auth::setup_page).post(auth::set_password))
+        .route("/login", get(auth::login_page).post(auth::log_in))
+        .merge(authenticated)
+        .layer(middleware::from_fn_with_state(state.clone(), require_setup))
+        .layer(middleware::from_fn(csrf::reject_cross_origin))
+        .with_state(state)
+}
+
+/// Until a password exists, every page leads to first-run setup.
+async fn require_setup(State(state): State<WebState>, req: Request, next: Next) -> Response {
+    match state.core.password_is_set().await {
+        Ok(true) => next.run(req).await,
+        Ok(false) if req.uri().path() == "/setup" => next.run(req).await,
+        Ok(false) => Redirect::to("/setup").into_response(),
+        Err(err) => internal_error(err),
+    }
+}
+
+#[derive(Template)]
+#[template(path = "home.html")]
+struct HomePage;
+
+async fn home() -> Response {
+    render(HomePage)
+}
+
+fn render(page: impl Template) -> Response {
+    match page.render() {
+        Ok(html) => Html(html).into_response(),
+        Err(err) => internal_error(err.into()),
+    }
+}
+
+fn internal_error(err: anyhow::Error) -> Response {
+    tracing::error!(error = %err, "request failed");
+    (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response()
+}

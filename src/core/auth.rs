@@ -1,0 +1,123 @@
+//! The single owner password and web UI sessions.
+
+use argon2::Argon2;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
+use chrono::Duration;
+use sha2::{Digest, Sha256};
+
+use super::Core;
+
+const SESSION_LIFETIME_DAYS: i64 = 30;
+pub const MIN_PASSWORD_LEN: usize = 8;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SetupError {
+    #[error("a password has already been set")]
+    AlreadySet,
+    #[error("the password must be at least {MIN_PASSWORD_LEN} characters")]
+    TooShort,
+    #[error(transparent)]
+    Other(#[from] anyhow::Error),
+}
+
+/// An opaque session token, handed to the browser as a cookie.
+pub struct SessionToken(pub String);
+
+impl Core {
+    /// Whether first-run setup has been completed.
+    pub async fn password_is_set(&self) -> anyhow::Result<bool> {
+        Ok(self.password_hash().await?.is_some())
+    }
+
+    /// First-run only: set the owner password and open a session.
+    pub async fn set_initial_password(&self, password: &str) -> Result<SessionToken, SetupError> {
+        if password.chars().count() < MIN_PASSWORD_LEN {
+            return Err(SetupError::TooShort);
+        }
+        let hash = Argon2::default()
+            .hash_password(password.as_bytes())
+            .map_err(|e| anyhow::anyhow!("hashing password: {e}"))?
+            .to_string();
+        let inserted = sqlx::query(
+            "INSERT INTO settings (key, value) VALUES ('password_hash', ?) ON CONFLICT DO NOTHING",
+        )
+        .bind(hash)
+        .execute(&self.db)
+        .await
+        .map_err(anyhow::Error::from)?;
+        if inserted.rows_affected() == 0 {
+            return Err(SetupError::AlreadySet);
+        }
+        Ok(self.open_session().await?)
+    }
+
+    /// Open a session if `password` is the owner password.
+    pub async fn log_in(&self, password: &str) -> anyhow::Result<Option<SessionToken>> {
+        let Some(stored) = self.password_hash().await? else {
+            return Ok(None);
+        };
+        let parsed = PasswordHash::new(&stored).map_err(|e| anyhow::anyhow!("stored hash: {e}"))?;
+        if Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_err()
+        {
+            return Ok(None);
+        }
+        Ok(Some(self.open_session().await?))
+    }
+
+    pub async fn session_is_valid(&self, token: &str) -> anyhow::Result<bool> {
+        let row: Option<(String,)> = sqlx::query_as(
+            "SELECT token_hash FROM sessions WHERE token_hash = ? AND expires_at > ?",
+        )
+        .bind(hash_token(token))
+        .bind(self.clock.now())
+        .fetch_optional(&self.db)
+        .await?;
+        Ok(row.is_some())
+    }
+
+    pub async fn log_out(&self, token: &str) -> anyhow::Result<()> {
+        sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
+            .bind(hash_token(token))
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn purge_expired_sessions(&self) -> anyhow::Result<()> {
+        sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
+            .bind(self.clock.now())
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    async fn open_session(&self) -> anyhow::Result<SessionToken> {
+        let token = hex::encode(rand::random::<[u8; 32]>());
+        let now = self.clock.now();
+        sqlx::query("INSERT INTO sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)")
+            .bind(hash_token(&token))
+            .bind(now)
+            .bind(now + Duration::days(SESSION_LIFETIME_DAYS))
+            .execute(&self.db)
+            .await?;
+        Ok(SessionToken(token))
+    }
+
+    async fn password_hash(&self) -> anyhow::Result<Option<String>> {
+        let row: Option<(String,)> =
+            sqlx::query_as("SELECT value FROM settings WHERE key = 'password_hash'")
+                .fetch_optional(&self.db)
+                .await?;
+        Ok(row.map(|(v,)| v))
+    }
+}
+
+pub fn session_lifetime() -> Duration {
+    Duration::days(SESSION_LIFETIME_DAYS)
+}
+
+fn hash_token(token: &str) -> String {
+    hex::encode(Sha256::digest(token.as_bytes()))
+}

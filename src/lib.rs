@@ -1,0 +1,41 @@
+//! Single-user, self-hosted Feed aggregator. See `GLOSSARY.md` and `docs/adr/`.
+
+pub mod clock;
+pub mod config;
+pub mod core;
+mod web;
+
+use std::sync::Arc;
+
+use axum::Router;
+
+use crate::clock::Clock;
+pub use crate::config::Config;
+use crate::core::Core;
+
+/// The assembled application: the core plus every HTTP surface over it.
+#[derive(Clone)]
+pub struct App {
+    core: Core,
+    config: Arc<Config>,
+}
+
+impl App {
+    pub async fn build(config: &Config, clock: Arc<dyn Clock>) -> anyhow::Result<App> {
+        let core = Core::open(&config.data_dir, clock).await?;
+        Ok(App {
+            core,
+            config: Arc::new(config.clone()),
+        })
+    }
+
+    /// Run every piece of background work that is due at the current time.
+    /// The server calls this periodically; tests call it after moving the clock.
+    pub async fn run_due_work(&self) -> anyhow::Result<()> {
+        self.core.purge_expired_sessions().await
+    }
+
+    pub fn router(&self) -> Router {
+        web::router(self.core.clone(), self.config.clone())
+    }
+}

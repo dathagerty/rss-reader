@@ -17,6 +17,10 @@ pub struct Config {
     /// Mark the session cookie `Secure`. Enable when served over HTTPS
     /// (e.g. behind a TLS-terminating reverse proxy).
     pub secure_cookies: bool,
+    /// Minutes between polls of a Feed that has no interval of its own.
+    pub default_poll_interval_minutes: u32,
+    /// How many Feeds may be fetched at the same time.
+    pub fetch_concurrency: usize,
 }
 
 impl Default for Config {
@@ -25,6 +29,8 @@ impl Default for Config {
             bind: "127.0.0.1:8080".parse().unwrap(),
             data_dir: PathBuf::from("data"),
             secure_cookies: false,
+            default_poll_interval_minutes: 30,
+            fetch_concurrency: 4,
         }
     }
 }

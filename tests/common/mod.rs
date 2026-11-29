@@ -132,6 +132,32 @@ impl TestApp {
             .await;
     }
 
+    /// Serve an arbitrary response at `path`, replacing anything served before.
+    pub async fn serve_response(&self, path: &str, response: ResponseTemplate) {
+        self.upstream.reset().await;
+        Mock::given(path_is(path))
+            .respond_with(response)
+            .mount(&self.upstream)
+            .await;
+    }
+
+    /// Requests the upstream server has received for `path`, oldest first.
+    pub async fn upstream_requests(&self, path: &str) -> Vec<wiremock::Request> {
+        self.upstream
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.url.path() == path)
+            .collect()
+    }
+
+    /// Advance the fake clock and run whatever background work is now due.
+    pub async fn advance(&self, by: chrono::Duration) {
+        self.clock.advance(by);
+        self.app.run_due_work().await.unwrap();
+    }
+
     pub fn upstream_url(&self, path: &str) -> String {
         format!("{}{}", self.upstream.uri(), path)
     }

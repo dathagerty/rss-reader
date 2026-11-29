@@ -29,6 +29,7 @@ pub fn router(core: Core, config: Arc<Config>) -> Router {
         .route("/", get(reading::home))
         .route("/feeds", post(reading::subscribe))
         .route("/feeds/{id}", get(reading::feed))
+        .route("/feeds/{id}/refresh", post(reading::refresh))
         .route("/articles/{id}", get(reading::article))
         .route("/articles/{id}/read", post(reading::mark_read))
         .route("/logout", post(auth::log_out))

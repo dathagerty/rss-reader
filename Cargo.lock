@@ -2196,6 +2196,7 @@ dependencies = [
  "chrono",
  "feed-rs",
  "figment",
+ "futures",
  "hex",
  "jiff",
  "rand",

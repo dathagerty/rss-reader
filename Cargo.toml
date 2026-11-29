@@ -13,6 +13,7 @@ axum-extra = { version = "0.12.6", features = ["cookie"] }
 chrono = { version = "0.4.45", features = ["serde"] }
 feed-rs = "3.1.0"
 figment = { version = "0.10.19", features = ["toml", "env"] }
+futures = "0.3.34"
 hex = "0.4.3"
 jiff = "1.0.3"
 rand = "0.10.4"

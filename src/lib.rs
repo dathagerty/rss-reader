@@ -25,7 +25,7 @@ pub struct App {
 
 impl App {
     pub async fn build(config: &Config, clock: Arc<dyn Clock>) -> anyhow::Result<App> {
-        let core = Core::open(&config.data_dir, clock).await?;
+        let core = Core::open(config, clock).await?;
         Ok(App {
             core,
             config: Arc::new(config.clone()),
@@ -35,6 +35,7 @@ impl App {
     /// Run every piece of background work that is due at the current time.
     /// The server calls this periodically; tests call it after moving the clock.
     pub async fn run_due_work(&self) -> anyhow::Result<()> {
+        self.core.refresh_due_feeds().await?;
         self.core.purge_expired_sessions().await
     }
 

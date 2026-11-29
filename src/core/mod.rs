@@ -8,13 +8,13 @@ mod feeds;
 pub use articles::{Article, ArticleList, ArticleSummary, Page};
 pub use feeds::{Feed, FeedSummary, SubscribeError};
 
-use std::path::Path;
 use std::sync::Arc;
 
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 
 use crate::clock::Clock;
+use crate::config::Config;
 use crate::fetch::Fetcher;
 
 #[derive(Clone)]
@@ -22,10 +22,18 @@ pub struct Core {
     db: SqlitePool,
     clock: Arc<dyn Clock>,
     fetcher: Fetcher,
+    settings: Arc<Settings>,
+}
+
+/// The parts of [`Config`] the core needs.
+struct Settings {
+    default_poll_interval_minutes: u32,
+    fetch_concurrency: usize,
 }
 
 impl Core {
-    pub async fn open(data_dir: &Path, clock: Arc<dyn Clock>) -> anyhow::Result<Core> {
+    pub async fn open(config: &Config, clock: Arc<dyn Clock>) -> anyhow::Result<Core> {
+        let data_dir = &config.data_dir;
         std::fs::create_dir_all(data_dir)?;
         let options = SqliteConnectOptions::new()
             .filename(data_dir.join("rss-reader.db"))
@@ -38,6 +46,10 @@ impl Core {
             db,
             clock,
             fetcher: Fetcher::new(),
+            settings: Arc::new(Settings {
+                default_poll_interval_minutes: config.default_poll_interval_minutes.max(1),
+                fetch_concurrency: config.fetch_concurrency.max(1),
+            }),
         })
     }
 }

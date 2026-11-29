@@ -27,6 +27,8 @@ pub fn router(core: Core) -> Router {
         .route("/opds", get(root))
         .route("/opds/unread", get(unread))
         .route("/opds/articles/{id}/{file}", get(download))
+        .route("/opds/mark-read", get(mark_read_list))
+        .route("/opds/mark-read/{id}", get(mark_read))
         .layer(middleware::from_fn_with_state(
             core.clone(),
             require_basic_auth,
@@ -92,6 +94,15 @@ async fn root(State(core): State<Core>) -> Response {
                 Kind::Acquisition,
             )),
     );
+    catalog.entry(
+        Entry::new("urn:rss-reader:mark-read", "Mark read", core.now())
+            .content("Articles you downloaded; open one to mark it Read.")
+            .link(Link::catalog(
+                "subsection",
+                "/opds/mark-read",
+                Kind::Navigation,
+            )),
+    );
     catalog.into_response()
 }
 
@@ -141,6 +152,67 @@ async fn unread(State(core): State<Core>, Query(q): Query<PageQuery>) -> Respons
     catalog.into_response()
 }
 
+/// Downloaded, still-unread Articles. Each entry is a navigation link whose
+/// GET marks the Article Read (ADR 0003): e-readers can only follow GETs, and
+/// CrossPoint shows an entry as either a download or a link, never both.
+async fn mark_read_list(State(core): State<Core>, Query(q): Query<PageQuery>) -> Response {
+    mark_read_page(&core, Page(q.page.unwrap_or(1).max(1))).await
+}
+
+async fn mark_read(State(core): State<Core>, Path(id): Path<Id>) -> Response {
+    if let Err(err) = core.set_read(&[id], true).await {
+        return internal_error(err);
+    }
+    // Answer with the refreshed list rather than a redirect: one round trip
+    // less on a slow device.
+    mark_read_page(&core, Page(1)).await
+}
+
+async fn mark_read_page(core: &Core, page: Page) -> Response {
+    let list = match core.downloaded_unread(page).await {
+        Ok(list) => list,
+        Err(err) => return internal_error(err),
+    };
+    let base = "/opds/mark-read";
+    let mut catalog = Catalog::new(
+        "urn:rss-reader:mark-read",
+        "Mark read",
+        Kind::Navigation,
+        &page_href(base, page.0),
+        core.now(),
+    );
+    if page.0 > 1 {
+        catalog.link(Link::catalog(
+            "previous",
+            &page_href(base, page.0 - 1),
+            Kind::Navigation,
+        ));
+    }
+    if list.has_more {
+        catalog.link(Link::catalog(
+            "next",
+            &page_href(base, page.0 + 1),
+            Kind::Navigation,
+        ));
+    }
+    for article in list.articles {
+        catalog.entry(
+            Entry::new(
+                &format!("urn:rss-reader:mark-read:{}", article.id),
+                &article.title,
+                article.sort_at,
+            )
+            .content(&format!("Mark Read · {}", article.feed_title))
+            .link(Link::catalog(
+                "subsection",
+                &format!("/opds/mark-read/{}", article.id),
+                Kind::Navigation,
+            )),
+        );
+    }
+    catalog.into_response()
+}
+
 fn page_href(base: &str, page: u32) -> String {
     format!("{base}?page={page}")
 }
@@ -149,17 +221,22 @@ fn page_href(base: &str, page: u32) -> String {
 /// download after it); the id decides. Downloading never marks Read.
 async fn download(State(core): State<Core>, Path((id, _file)): Path<(Id, String)>) -> Response {
     match core.article_epub(id).await {
-        Ok(Some(file)) => (
-            [
-                (header::CONTENT_TYPE, "application/epub+zip".to_owned()),
-                (
-                    header::CONTENT_DISPOSITION,
-                    format!("attachment; filename=\"{}\"", file.file_name),
-                ),
-            ],
-            file.bytes,
-        )
-            .into_response(),
+        Ok(Some(file)) => {
+            if let Err(err) = core.record_download(id).await {
+                return internal_error(err);
+            }
+            (
+                [
+                    (header::CONTENT_TYPE, "application/epub+zip".to_owned()),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        format!("attachment; filename=\"{}\"", file.file_name),
+                    ),
+                ],
+                file.bytes,
+            )
+                .into_response()
+        }
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(err) => internal_error(err),
     }

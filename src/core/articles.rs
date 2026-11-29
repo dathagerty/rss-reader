@@ -65,7 +65,8 @@ impl Page {
     }
 }
 
-const SUMMARY_COLUMNS: &str = "a.id, a.feed_id, COALESCE(f.title_override, f.title) AS feed_title,
+pub(super) const SUMMARY_COLUMNS: &str =
+    "a.id, a.feed_id, COALESCE(f.title_override, f.title) AS feed_title,
                                a.title, a.sort_at, a.read_at IS NOT NULL AS is_read,
                                a.starred_at IS NOT NULL AS is_starred";
 
@@ -196,7 +197,7 @@ pub enum Scope {
     Folder(Id),
 }
 
-fn paged(mut rows: Vec<ArticleSummary>, page: Page) -> ArticleList {
+pub(super) fn paged(mut rows: Vec<ArticleSummary>, page: Page) -> ArticleList {
     let has_more = rows.len() as i64 > PAGE_SIZE;
     rows.truncate(PAGE_SIZE as usize);
     ArticleList {

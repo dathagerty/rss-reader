@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ feed.title }}{% endblock %}
+{% block content %}
+{% include "_nav.html" %}
+<h1>{{ feed.title }}</h1>
+<p class="meta">
+  {% if let Some(site) = feed.site_url %}<a href="{{ site }}" rel="noopener noreferrer">{{ site }}</a> · {% endif %}
+  <a href="{{ feed.url }}" rel="noopener noreferrer">feed</a>
+</p>
+{% include "_article_list.html" %}
+{% endblock %}

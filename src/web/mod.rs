@@ -2,13 +2,14 @@
 
 mod auth;
 mod csrf;
+mod reading;
 
 use std::sync::Arc;
 
 use askama::Template;
 use axum::Router;
 use axum::extract::{Request, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -25,7 +26,11 @@ struct WebState {
 pub fn router(core: Core, config: Arc<Config>) -> Router {
     let state = WebState { core, config };
     let authenticated = Router::new()
-        .route("/", get(home))
+        .route("/", get(reading::home))
+        .route("/feeds", post(reading::subscribe))
+        .route("/feeds/{id}", get(reading::feed))
+        .route("/articles/{id}", get(reading::article))
+        .route("/articles/{id}/read", post(reading::mark_read))
         .route("/logout", post(auth::log_out))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -34,6 +39,7 @@ pub fn router(core: Core, config: Arc<Config>) -> Router {
     Router::new()
         .route("/setup", get(auth::setup_page).post(auth::set_password))
         .route("/login", get(auth::login_page).post(auth::log_in))
+        .route("/static/htmx.min.js", get(htmx))
         .merge(authenticated)
         .layer(middleware::from_fn_with_state(state.clone(), require_setup))
         .layer(middleware::from_fn(csrf::reject_cross_origin))
@@ -50,12 +56,15 @@ async fn require_setup(State(state): State<WebState>, req: Request, next: Next) 
     }
 }
 
-#[derive(Template)]
-#[template(path = "home.html")]
-struct HomePage;
-
-async fn home() -> Response {
-    render(HomePage)
+async fn htmx() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        include_str!("../../static/htmx.min.js"),
+    )
+        .into_response()
 }
 
 fn render(page: impl Template) -> Response {

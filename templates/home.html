@@ -9,12 +9,7 @@
 {% if let Some(error) = error %}<p class="error">{{ error }}</p>{% endif %}
 <section>
   <h2>Feeds</h2>
-  {% if feeds.is_empty() %}<p>No Feeds yet.</p>{% endif %}
-  <ul class="plain feeds">
-  {% for f in feeds %}
-    <li class="feed{% if f.failing %} failing{% endif %}"{% if f.failing %} title="This Feed keeps failing to update"{% endif %}><a class="title" href="/feeds/{{ f.id }}">{{ f.title }}</a><span class="unread-count">{{ f.unread }}</span></li>
-  {% endfor %}
-  </ul>
+  {% include "_feed_tree.html" %}
 </section>
 <section>
   <h2>Articles</h2>

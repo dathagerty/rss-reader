@@ -48,40 +48,48 @@ impl Page {
     }
 }
 
-const SUMMARY_COLUMNS: &str = "a.id, a.feed_id, f.title AS feed_title, a.title, a.sort_at,
-                               a.read_at IS NOT NULL AS is_read";
+const SUMMARY_COLUMNS: &str = "a.id, a.feed_id, COALESCE(f.title_override, f.title) AS feed_title,
+                               a.title, a.sort_at, a.read_at IS NOT NULL AS is_read";
 
 impl Core {
     pub async fn unread_articles(&self, page: Page) -> anyhow::Result<ArticleList> {
-        let rows = sqlx::query_as(AssertSqlSafe(format!(
-            "SELECT {SUMMARY_COLUMNS} FROM articles a JOIN feeds f ON f.id = a.feed_id
-             WHERE a.read_at IS NULL
-             ORDER BY a.sort_at DESC, a.id DESC LIMIT ? OFFSET ?"
-        )))
-        .bind(PAGE_SIZE + 1)
-        .bind(page.offset())
-        .fetch_all(&self.db)
-        .await?;
-        Ok(paged(rows, page))
+        self.list_articles("a.read_at IS NULL", None, page).await
     }
 
     pub async fn feed_articles(&self, feed_id: Id, page: Page) -> anyhow::Result<ArticleList> {
-        let rows = sqlx::query_as(AssertSqlSafe(format!(
+        self.list_articles("a.feed_id = ?", Some(feed_id), page)
+            .await
+    }
+
+    /// Newest-first page of Articles matching `filter` (a fixed SQL fragment
+    /// with at most one `?`, bound to `param`).
+    pub(super) async fn list_articles(
+        &self,
+        filter: &'static str,
+        param: Option<Id>,
+        page: Page,
+    ) -> anyhow::Result<ArticleList> {
+        let sql = format!(
             "SELECT {SUMMARY_COLUMNS} FROM articles a JOIN feeds f ON f.id = a.feed_id
-             WHERE a.feed_id = ?
+             WHERE {filter}
              ORDER BY a.sort_at DESC, a.id DESC LIMIT ? OFFSET ?"
-        )))
-        .bind(feed_id)
-        .bind(PAGE_SIZE + 1)
-        .bind(page.offset())
-        .fetch_all(&self.db)
-        .await?;
+        );
+        let mut query = sqlx::query_as(AssertSqlSafe(sql));
+        if let Some(param) = param {
+            query = query.bind(param);
+        }
+        let rows = query
+            .bind(PAGE_SIZE + 1)
+            .bind(page.offset())
+            .fetch_all(&self.db)
+            .await?;
         Ok(paged(rows, page))
     }
 
     pub async fn article(&self, id: Id) -> anyhow::Result<Option<Article>> {
         Ok(sqlx::query_as(
-            "SELECT a.id, a.feed_id, f.title AS feed_title, a.title, a.link, a.author,
+            "SELECT a.id, a.feed_id, COALESCE(f.title_override, f.title) AS feed_title,
+                    a.title, a.link, a.author,
                     a.published_at, a.feed_content, a.read_at IS NOT NULL AS is_read
              FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.id = ?",
         )

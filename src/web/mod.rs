@@ -2,6 +2,7 @@
 
 mod auth;
 mod csrf;
+mod organising;
 mod reading;
 
 use std::sync::Arc;
@@ -30,6 +31,18 @@ pub fn router(core: Core, config: Arc<Config>) -> Router {
         .route("/feeds", post(reading::subscribe))
         .route("/feeds/{id}", get(reading::feed))
         .route("/feeds/{id}/refresh", post(reading::refresh))
+        .route(
+            "/feeds/{id}/settings",
+            get(organising::feed_settings).post(organising::save_feed_settings),
+        )
+        .route("/feeds/{id}/unsubscribe", post(organising::unsubscribe))
+        .route(
+            "/folders",
+            get(organising::folders).post(organising::create_folder),
+        )
+        .route("/folders/{id}", get(organising::folder))
+        .route("/folders/{id}/rename", post(organising::rename_folder))
+        .route("/folders/{id}/delete", post(organising::delete_folder))
         .route("/articles/{id}", get(reading::article))
         .route("/articles/{id}/read", post(reading::mark_read))
         .route("/logout", post(auth::log_out))

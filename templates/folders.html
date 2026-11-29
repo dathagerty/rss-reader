@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Folders{% endblock %}
+{% block content %}
+{% include "_nav.html" %}
+<h1>Folders</h1>
+{% if let Some(error) = error %}<p class="error">{{ error }}</p>{% endif %}
+<form class="inline" method="post" action="/folders">
+  <input type="text" name="name" placeholder="New Folder" required>
+  <button type="submit">Create</button>
+</form>
+<ul class="plain">
+{% for f in folders %}
+  <li class="folder">
+    <a class="folder-name" href="/folders/{{ f.id }}">{{ f.name }}</a>
+    <form class="inline" method="post" action="/folders/{{ f.id }}/rename">
+      <input type="text" name="name" value="{{ f.name }}" required aria-label="New name">
+      <button type="submit">Rename</button>
+    </form>
+    <form method="post" action="/folders/{{ f.id }}/delete">
+      <button type="submit">Delete</button>
+    </form>
+  </li>
+{% endfor %}
+</ul>
+<p class="meta">Deleting a Folder keeps its Feeds; they become unfiled.</p>
+{% endblock %}

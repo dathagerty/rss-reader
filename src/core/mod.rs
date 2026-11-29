@@ -1,6 +1,7 @@
 //! The core owns the domain and all persistence. HTTP surfaces call it and
 //! never touch SQL themselves.
 
+mod agents;
 mod articles;
 pub mod auth;
 mod digests;
@@ -15,6 +16,7 @@ mod retention;
 mod search;
 
 pub use crate::discover::{Candidate, FeedFormat};
+pub use agents::{AgentArticle, AgentFeed, AgentToken, ArticleQuery};
 pub use articles::{Article, ArticleList, ArticleSummary, Page, Scope};
 pub use digests::{DigestScope, DigestSummary};
 pub use epubs::EpubFile;

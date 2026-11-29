@@ -1,5 +1,6 @@
 //! Server-rendered web UI.
 
+mod agents;
 mod auth;
 mod csrf;
 mod opml;
@@ -52,6 +53,8 @@ pub fn router(core: Core, config: Arc<Config>) -> Router {
         .route("/articles/{id}/{action}", post(reading::set_state))
         .route("/mark-all-read", post(reading::mark_all_read))
         .route("/starred", get(reading::starred))
+        .route("/agents", get(agents::page).post(agents::create))
+        .route("/agents/{id}/revoke", post(agents::revoke))
         .route("/logout", post(auth::log_out))
         .layer(middleware::from_fn_with_state(
             state.clone(),

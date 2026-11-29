@@ -37,6 +37,7 @@ impl TestApp {
     async fn spawn_in(data_dir: Arc<TempDir>) -> TestApp {
         let config = Config {
             data_dir: data_dir.path().to_path_buf(),
+            fetch_timeout_seconds: 1,
             ..Config::default()
         };
         let clock = Arc::new(FakeClock::new("2026-01-01T00:00:00Z".parse().unwrap()));
@@ -152,11 +153,7 @@ impl TestApp {
     /// Serve an additional upstream path without clearing existing ones.
     pub async fn serve_also(&self, path: &str, content_type: &str, body: impl Into<String>) {
         Mock::given(path_is(path))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", content_type)
-                    .set_body_string(body.into()),
-            )
+            .respond_with(ResponseTemplate::new(200).set_body_raw(body.into(), content_type))
             .mount(&self.upstream)
             .await;
     }
@@ -312,6 +309,11 @@ impl Page {
         let inputs = Selector::parse("input[name], select[name], textarea[name]").unwrap();
         let fields = form
             .select(&inputs)
+            .filter(|i| {
+                // Browsers only submit checked checkboxes and radios.
+                let kind = i.value().attr("type").unwrap_or_default();
+                !matches!(kind, "checkbox" | "radio") || i.value().attr("checked").is_some()
+            })
             .map(|i| {
                 let name = i.value().attr("name").unwrap().to_owned();
                 (name, i.value().attr("value").unwrap_or_default().to_owned())

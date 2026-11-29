@@ -49,10 +49,9 @@ async fn refetches_send_the_stored_validators() {
     app.serve_response(
         "/feed.xml",
         ResponseTemplate::new(200)
-            .insert_header("content-type", RSS)
+            .set_body_raw(rss(&["Old"]), RSS)
             .insert_header("etag", "\"v1\"")
-            .insert_header("last-modified", "Mon, 05 Jan 2026 10:00:00 GMT")
-            .set_body_string(rss(&["Old"])),
+            .insert_header("last-modified", "Mon, 05 Jan 2026 10:00:00 GMT"),
     )
     .await;
     app.subscribe(&app.upstream_url("/feed.xml")).await;

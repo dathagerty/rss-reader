@@ -21,6 +21,8 @@ pub struct Config {
     pub default_poll_interval_minutes: u32,
     /// How many Feeds may be fetched at the same time.
     pub fetch_concurrency: usize,
+    /// Give up on an outbound request after this many seconds.
+    pub fetch_timeout_seconds: u64,
 }
 
 impl Default for Config {
@@ -31,6 +33,7 @@ impl Default for Config {
             secure_cookies: false,
             default_poll_interval_minutes: 30,
             fetch_concurrency: 4,
+            fetch_timeout_seconds: 30,
         }
     }
 }

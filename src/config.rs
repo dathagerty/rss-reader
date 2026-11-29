@@ -35,6 +35,10 @@ pub struct Config {
     pub unread_cap_per_feed: u32,
     /// Most Articles in one Digest (the newest in its scope).
     pub digest_size: u32,
+    /// Take the client address for login throttling from the last entry of
+    /// `X-Forwarded-For`. Enable only behind a reverse proxy that sets it;
+    /// otherwise clients could pick their own address.
+    pub trust_forwarded_for: bool,
 }
 
 impl Default for Config {
@@ -52,6 +56,7 @@ impl Default for Config {
             retention_days: 90,
             unread_cap_per_feed: 1000,
             digest_size: 50,
+            trust_forwarded_for: false,
         }
     }
 }

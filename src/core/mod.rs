@@ -14,6 +14,7 @@ mod opml;
 mod publications;
 mod retention;
 mod search;
+mod throttle;
 
 pub use crate::discover::{Candidate, FeedFormat};
 pub use agents::{AgentArticle, AgentFeed, AgentToken, ArticleQuery};
@@ -44,6 +45,7 @@ pub struct Core {
     settings: Arc<Settings>,
     verified_password: Arc<std::sync::Mutex<Option<VerifiedPassword>>>,
     last_retention: Arc<std::sync::Mutex<Option<chrono::DateTime<chrono::Utc>>>>,
+    throttle: Arc<throttle::Throttle>,
 }
 
 /// Fingerprint of a recently verified password and when that expires.
@@ -94,6 +96,7 @@ impl Core {
             }),
             verified_password: Arc::default(),
             last_retention: Arc::default(),
+            throttle: Arc::default(),
         };
         core.index_missing_articles().await?;
         Ok(core)

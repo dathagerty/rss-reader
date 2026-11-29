@@ -20,6 +20,21 @@ pub enum SetupError {
     Other(#[from] anyhow::Error),
 }
 
+pub enum PasswordCheck {
+    Accepted,
+    Rejected,
+    /// Too many recent failures from this client.
+    Throttled {
+        retry_after: Duration,
+    },
+}
+
+pub enum LogIn {
+    Session(SessionToken),
+    Rejected,
+    Throttled { retry_after: Duration },
+}
+
 /// An opaque session token, handed to the browser as a cookie.
 pub struct SessionToken(pub String);
 
@@ -51,25 +66,40 @@ impl Core {
         Ok(self.open_session().await?)
     }
 
-    /// Open a session if `password` is the owner password.
-    pub async fn log_in(&self, password: &str) -> anyhow::Result<Option<SessionToken>> {
-        let Some(stored) = self.password_hash().await? else {
-            return Ok(None);
-        };
-        let parsed = PasswordHash::new(&stored).map_err(|e| anyhow::anyhow!("stored hash: {e}"))?;
-        if Argon2::default()
-            .verify_password(password.as_bytes(), &parsed)
-            .is_err()
-        {
-            return Ok(None);
-        }
-        Ok(Some(self.open_session().await?))
+    /// Open a session if `password` is the owner password and `client`
+    /// is not throttled.
+    pub async fn log_in(&self, client: &str, password: &str) -> anyhow::Result<LogIn> {
+        Ok(match self.check_password(client, password).await? {
+            PasswordCheck::Accepted => LogIn::Session(self.open_session().await?),
+            PasswordCheck::Rejected => LogIn::Rejected,
+            PasswordCheck::Throttled { retry_after } => LogIn::Throttled { retry_after },
+        })
     }
 
-    /// Check the owner password without opening a session (OPDS Basic auth).
+    /// Check the owner password for `client` (a client IP or similar key):
+    /// refused outright while the client is throttled after repeated
+    /// failures; failures are counted and a success clears them.
+    pub async fn check_password(
+        &self,
+        client: &str,
+        password: &str,
+    ) -> anyhow::Result<PasswordCheck> {
+        let now = self.clock.now();
+        if let Some(retry_after) = self.throttle.wait(client, now) {
+            return Ok(PasswordCheck::Throttled { retry_after });
+        }
+        if self.password_matches(password).await? {
+            self.throttle.succeeded(client);
+            Ok(PasswordCheck::Accepted)
+        } else {
+            self.throttle.failed(client, now);
+            Ok(PasswordCheck::Rejected)
+        }
+    }
+
     /// A recently verified password is remembered briefly so e-readers
     /// browsing page after page don't pay for argon2 on every request.
-    pub async fn password_matches(&self, password: &str) -> anyhow::Result<bool> {
+    async fn password_matches(&self, password: &str) -> anyhow::Result<bool> {
         let fingerprint: [u8; 32] = Sha256::digest(password.as_bytes()).into();
         let now = self.clock.now();
         if let Some((cached, until)) = *self.verified_password.lock().unwrap()

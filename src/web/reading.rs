@@ -8,7 +8,8 @@ use serde::Deserialize;
 
 use super::{WebState, internal_error, render};
 use crate::core::{
-    AddFeed, Article, ArticleList, Candidate, Feed, FeedTree, Id, Page, SubscribeError,
+    AddFeed, Article, ArticleList, Candidate, Feed, FeedTree, Id, Page, SearchResults,
+    SubscribeError,
 };
 
 #[derive(Deserialize)]
@@ -42,6 +43,34 @@ struct FeedPage {
 #[template(path = "article.html")]
 struct ArticlePage {
     article: Article,
+}
+
+#[derive(Template)]
+#[template(path = "search.html")]
+struct SearchPage {
+    query: String,
+    results: SearchResults,
+}
+
+#[derive(Deserialize)]
+pub(super) struct SearchQuery {
+    #[serde(default)]
+    q: String,
+    page: Option<u32>,
+}
+
+pub(super) async fn search(
+    State(state): State<WebState>,
+    Query(q): Query<SearchQuery>,
+) -> Response {
+    let page = Page(q.page.unwrap_or(1).max(1));
+    match state.core.search(&q.q, page).await {
+        Ok(results) => render(SearchPage {
+            query: q.q,
+            results,
+        }),
+        Err(err) => internal_error(err),
+    }
 }
 
 #[derive(Template)]

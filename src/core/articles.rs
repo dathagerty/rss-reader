@@ -43,7 +43,7 @@ pub struct ArticleList {
 pub struct Page(pub u32);
 
 impl Page {
-    fn offset(self) -> i64 {
+    pub(super) fn offset(self) -> i64 {
         i64::from(self.0.max(1) - 1) * PAGE_SIZE
     }
 }

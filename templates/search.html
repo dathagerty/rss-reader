@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Search{% endblock %}
+{% block content %}
+{% include "_nav.html" %}
+<h1>Search</h1>
+<form class="inline" method="get" action="/search">
+  <input type="search" name="q" value="{{ query }}" placeholder="Search Articles" autofocus>
+  <button type="submit">Search</button>
+</form>
+{% if !query.trim().is_empty() %}
+  {% if results.hits.is_empty() %}<p>No Articles match.</p>{% endif %}
+  <ul class="plain results">
+  {% for hit in results.hits %}
+    <li class="result article{% if hit.is_read %} read{% endif %}">
+      <a class="title" href="/articles/{{ hit.id }}">{{ hit.title }}</a>
+      <span class="meta">{{ hit.feed_title }} · {{ hit.sort_at.format("%Y-%m-%d") }}</span>
+      <span class="snippet">{{ hit.snippet_html()|safe }}</span>
+    </li>
+  {% endfor %}
+  </ul>
+  <nav class="pager">
+    {% if results.page.0 > 1 %}<a rel="prev" href="/search?q={{ query|urlencode }}&page={{ results.page.0 - 1 }}">Previous results</a>{% endif %}
+    {% if results.has_more %}<a rel="next" href="/search?q={{ query|urlencode }}&page={{ results.page.0 + 1 }}">More results</a>{% endif %}
+  </nav>
+{% endif %}
+{% endblock %}

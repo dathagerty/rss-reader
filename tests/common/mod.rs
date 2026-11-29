@@ -26,7 +26,12 @@ pub struct TestApp {
 
 impl TestApp {
     pub async fn spawn() -> TestApp {
-        Self::spawn_in(Arc::new(TempDir::new().unwrap())).await
+        Self::spawn_with(|_| {}).await
+    }
+
+    /// A fresh instance with adjusted configuration.
+    pub async fn spawn_with(configure: impl FnOnce(&mut Config)) -> TestApp {
+        Self::spawn_configured(Arc::new(TempDir::new().unwrap()), configure).await
     }
 
     /// Start another instance on the same data directory (simulates a restart).
@@ -35,11 +40,19 @@ impl TestApp {
     }
 
     async fn spawn_in(data_dir: Arc<TempDir>) -> TestApp {
-        let config = Config {
+        Self::spawn_configured(data_dir, |_| {}).await
+    }
+
+    async fn spawn_configured(
+        data_dir: Arc<TempDir>,
+        configure: impl FnOnce(&mut Config),
+    ) -> TestApp {
+        let mut config = Config {
             data_dir: data_dir.path().to_path_buf(),
             fetch_timeout_seconds: 1,
             ..Config::default()
         };
+        configure(&mut config);
         let clock = Arc::new(FakeClock::new("2026-01-01T00:00:00Z".parse().unwrap()));
         let app = App::build(&config, clock.clone())
             .await

@@ -35,6 +35,8 @@ pub struct Article {
     pub extraction_error: Option<String>,
     pub is_read: bool,
     pub is_starred: bool,
+    /// Whether the Article's Feed wants images in EPUBs.
+    pub feed_epub_images: bool,
 }
 
 impl Article {
@@ -108,7 +110,7 @@ impl Core {
                     a.title, a.link, a.author,
                     a.published_at, a.feed_content, a.extracted_content, a.extraction_error,
                     a.read_at IS NOT NULL AS is_read,
-                    a.starred_at IS NOT NULL AS is_starred
+                    a.starred_at IS NOT NULL AS is_starred, f.epub_images AS feed_epub_images
              FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.id = ?",
         )
         .bind(id)

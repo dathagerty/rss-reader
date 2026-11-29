@@ -3,6 +3,7 @@
 
 mod articles;
 pub mod auth;
+mod epubs;
 mod extraction;
 mod feeds;
 mod folders;
@@ -11,6 +12,7 @@ mod search;
 
 pub use crate::discover::{Candidate, FeedFormat};
 pub use articles::{Article, ArticleList, ArticleSummary, Page, Scope};
+pub use epubs::EpubFile;
 pub use feeds::{AddFeed, Feed, FeedSettings, FeedSummary, SubscribeError};
 pub use folders::{FeedTree, Folder, FolderError, FolderGroup};
 pub use opml::{ImportError, ImportReport};
@@ -41,6 +43,8 @@ type VerifiedPassword = ([u8; 32], chrono::DateTime<chrono::Utc>);
 struct Settings {
     default_poll_interval_minutes: u32,
     fetch_concurrency: usize,
+    epub_image_budget_bytes: usize,
+    epub_cache_dir: std::path::PathBuf,
 }
 
 impl Core {
@@ -63,6 +67,8 @@ impl Core {
             settings: Arc::new(Settings {
                 default_poll_interval_minutes: config.default_poll_interval_minutes.max(1),
                 fetch_concurrency: config.fetch_concurrency.max(1),
+                epub_image_budget_bytes: config.epub_image_budget_bytes,
+                epub_cache_dir: data_dir.join("epub-cache"),
             }),
             verified_password: Arc::default(),
         };

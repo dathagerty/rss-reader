@@ -1,5 +1,6 @@
 //! Build EPUBs from Articles for e-readers.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use ego_tree::NodeRef;
@@ -14,9 +15,31 @@ const STYLESHEET: &str = "body { margin: 0 0.5em; line-height: 1.4; }
 img { max-width: 100%; }
 pre { white-space: pre-wrap; }";
 
+/// An image prepared for the device, replacing `src` in the content.
+pub struct Image {
+    /// The `src` as it appears in the Article content.
+    pub src: String,
+    /// Path inside the EPUB, relative to the chapter.
+    pub path: String,
+    pub jpeg: Vec<u8>,
+}
+
+/// `src` of every image in an HTML fragment, in document order.
+pub fn image_sources(html: &str) -> Vec<String> {
+    let fragment = Html::parse_fragment(html);
+    let selector = scraper::Selector::parse("img[src]").unwrap();
+    fragment
+        .select(&selector)
+        .filter_map(|img| img.value().attr("src"))
+        .filter(|src| src.starts_with("http://") || src.starts_with("https://"))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// A one-chapter EPUB 3 of `article`: a header block (title, Feed, author,
-/// date, original link) followed by its best available content.
-pub fn article(article: &Article) -> anyhow::Result<Vec<u8>> {
+/// date, original link) followed by its best available content, with
+/// `images` embedded in place of their originals (others are dropped).
+pub fn article(article: &Article, images: &[Image]) -> anyhow::Result<Vec<u8>> {
     let mut builder = EpubBuilder::new(ZipLibrary::new().map_err(epub_err)?).map_err(epub_err)?;
     builder.epub_version(EpubVersion::V30);
     builder.set_title(article.title.clone());
@@ -33,7 +56,16 @@ pub fn article(article: &Article) -> anyhow::Result<Vec<u8>> {
     builder
         .stylesheet(STYLESHEET.as_bytes())
         .map_err(epub_err)?;
-    let chapter = chapter_xhtml(article);
+    for image in images {
+        builder
+            .add_resource(&image.path, image.jpeg.as_slice(), "image/jpeg")
+            .map_err(epub_err)?;
+    }
+    let local: HashMap<&str, &str> = images
+        .iter()
+        .map(|i| (i.src.as_str(), i.path.as_str()))
+        .collect();
+    let chapter = chapter_xhtml(article, &local);
     builder
         .add_content(
             EpubContent::new("article.xhtml", chapter.as_bytes())
@@ -67,7 +99,7 @@ pub fn file_stem(title: &str) -> String {
     }
 }
 
-fn chapter_xhtml(article: &Article) -> String {
+fn chapter_xhtml(article: &Article, images: &HashMap<&str, &str>) -> String {
     let mut meta = vec![escape(&article.feed_title)];
     if let Some(author) = &article.author {
         meta.push(escape(author));
@@ -97,17 +129,17 @@ fn chapter_xhtml(article: &Article) -> String {
 </html>"#,
         title = escape(&article.title),
         meta = meta.join(" · "),
-        body = html_to_xhtml(article.content()),
+        body = html_to_xhtml(article.content(), images),
     )
 }
 
 /// Re-serialise an (already sanitised) HTML fragment as well-formed XHTML.
-/// Images are left out; the device-friendly image pipeline adds them later.
-pub fn html_to_xhtml(html: &str) -> String {
+/// Images found in `images` point at their embedded copy; others are dropped.
+pub fn html_to_xhtml(html: &str, images: &HashMap<&str, &str>) -> String {
     let fragment = Html::parse_fragment(html);
     let mut out = String::new();
     for child in fragment.root_element().children() {
-        write_node(&mut out, child);
+        write_node(&mut out, child, images);
     }
     out
 }
@@ -118,15 +150,26 @@ const VOID: &[&str] = &[
 ];
 const DROPPED: &[&str] = &["img", "picture", "source", "script", "style"];
 
-fn write_node(out: &mut String, node: NodeRef<'_, Node>) {
+fn write_node(out: &mut String, node: NodeRef<'_, Node>, images: &HashMap<&str, &str>) {
     match node.value() {
         Node::Text(text) => out.push_str(&escape(text)),
+        Node::Element(el) if el.name() == "img" => {
+            if let Some(local) = el.attr("src").and_then(|src| images.get(src)) {
+                let alt = el.attr("alt").unwrap_or_default();
+                let _ = write!(
+                    out,
+                    r#"<img src="{}" alt="{}"/>"#,
+                    escape(local),
+                    escape(alt)
+                );
+            }
+        }
         Node::Element(el) => {
             let name = el.name();
             if DROPPED.contains(&name) || !is_xml_name(name) {
                 // Unknown or unwanted element: keep its text, drop the tag.
                 if !DROPPED.contains(&name) {
-                    node.children().for_each(|c| write_node(out, c));
+                    node.children().for_each(|c| write_node(out, c, images));
                 }
                 return;
             }
@@ -142,7 +185,7 @@ fn write_node(out: &mut String, node: NodeRef<'_, Node>) {
                 return;
             }
             out.push('>');
-            node.children().for_each(|c| write_node(out, c));
+            node.children().for_each(|c| write_node(out, c, images));
             let _ = write!(out, "</{name}>");
         }
         _ => {}

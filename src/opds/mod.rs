@@ -148,24 +148,19 @@ fn page_href(base: &str, page: u32) -> String {
 /// Per-Article EPUB. The file segment is cosmetic (CrossPoint names the
 /// download after it); the id decides. Downloading never marks Read.
 async fn download(State(core): State<Core>, Path((id, _file)): Path<(Id, String)>) -> Response {
-    let article = match core.article(id).await {
-        Ok(Some(article)) => article,
-        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
-        Err(err) => return internal_error(err),
-    };
-    let stem = epub::file_stem(&article.title);
-    match epub::article(&article) {
-        Ok(bytes) => (
+    match core.article_epub(id).await {
+        Ok(Some(file)) => (
             [
                 (header::CONTENT_TYPE, "application/epub+zip".to_owned()),
                 (
                     header::CONTENT_DISPOSITION,
-                    format!("attachment; filename=\"{stem}.epub\""),
+                    format!("attachment; filename=\"{}\"", file.file_name),
                 ),
             ],
-            bytes,
+            file.bytes,
         )
             .into_response(),
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(err) => internal_error(err),
     }
 }

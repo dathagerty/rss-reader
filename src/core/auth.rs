@@ -66,6 +66,32 @@ impl Core {
         Ok(Some(self.open_session().await?))
     }
 
+    /// Check the owner password without opening a session (OPDS Basic auth).
+    /// A recently verified password is remembered briefly so e-readers
+    /// browsing page after page don't pay for argon2 on every request.
+    pub async fn password_matches(&self, password: &str) -> anyhow::Result<bool> {
+        let fingerprint: [u8; 32] = Sha256::digest(password.as_bytes()).into();
+        let now = self.clock.now();
+        if let Some((cached, until)) = *self.verified_password.lock().unwrap()
+            && cached == fingerprint
+            && now < until
+        {
+            return Ok(true);
+        }
+        let Some(stored) = self.password_hash().await? else {
+            return Ok(false);
+        };
+        let parsed = PasswordHash::new(&stored).map_err(|e| anyhow::anyhow!("stored hash: {e}"))?;
+        let ok = Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok();
+        if ok {
+            *self.verified_password.lock().unwrap() =
+                Some((fingerprint, now + Duration::minutes(10)));
+        }
+        Ok(ok)
+    }
+
     pub async fn session_is_valid(&self, token: &str) -> anyhow::Result<bool> {
         let row: Option<(String,)> = sqlx::query_as(
             "SELECT token_hash FROM sessions WHERE token_hash = ? AND expires_at > ?",

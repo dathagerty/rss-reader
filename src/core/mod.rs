@@ -28,7 +28,11 @@ pub struct Core {
     clock: Arc<dyn Clock>,
     fetcher: Fetcher,
     settings: Arc<Settings>,
+    verified_password: Arc<std::sync::Mutex<Option<VerifiedPassword>>>,
 }
+
+/// Fingerprint of a recently verified password and when that expires.
+type VerifiedPassword = ([u8; 32], chrono::DateTime<chrono::Utc>);
 
 /// The parts of [`Config`] the core needs.
 struct Settings {
@@ -55,9 +59,17 @@ impl Core {
                 default_poll_interval_minutes: config.default_poll_interval_minutes.max(1),
                 fetch_concurrency: config.fetch_concurrency.max(1),
             }),
+            verified_password: Arc::default(),
         };
         core.index_missing_articles().await?;
         Ok(core)
+    }
+}
+
+impl Core {
+    /// The current time according to the injected clock.
+    pub fn now(&self) -> chrono::DateTime<chrono::Utc> {
+        self.clock.now()
     }
 }
 

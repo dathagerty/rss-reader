@@ -185,6 +185,22 @@ impl TestApp {
         location(&res).to_owned()
     }
 
+    /// GET an OPDS path as an e-reader would: HTTP Basic, no cookies.
+    pub async fn opds_raw(&self, path: &str, password: Option<&str>) -> reqwest::Response {
+        let mut req = reqwest::Client::new().get(self.url(path));
+        if let Some(password) = password {
+            req = req.basic_auth("reader", Some(password));
+        }
+        req.send().await.unwrap()
+    }
+
+    /// GET an OPDS catalog path with the owner password; returns the XML.
+    pub async fn opds(&self, path: &str) -> String {
+        let res = self.opds_raw(path, Some("correct horse battery")).await;
+        assert_eq!(res.status(), 200, "GET {path}");
+        res.text().await.unwrap()
+    }
+
     pub async fn page(&self, path: &str) -> Page {
         let res = self.get(path).await;
         assert_eq!(res.status(), 200, "GET {path}");

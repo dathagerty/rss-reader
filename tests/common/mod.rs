@@ -94,6 +94,25 @@ impl TestApp {
         self.visitor().post_form(path, form).await
     }
 
+    /// Same-origin multipart upload of one file field.
+    pub async fn post_file(
+        &self,
+        path: &str,
+        field: &str,
+        file_name: &str,
+        body: &str,
+    ) -> reqwest::Response {
+        let part = reqwest::multipart::Part::text(body.to_owned()).file_name(file_name.to_owned());
+        self.client
+            .post(self.url(path))
+            .header("Origin", format!("http://{}", self.addr))
+            .header("Sec-Fetch-Site", "same-origin")
+            .multipart(reqwest::multipart::Form::new().part(field.to_owned(), part))
+            .send()
+            .await
+            .unwrap()
+    }
+
     /// Complete first-run setup; the client is left logged in.
     pub async fn set_password(&self, password: &str) {
         let res = self

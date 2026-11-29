@@ -123,7 +123,7 @@ impl Core {
         Ok(self.insert_feed(url, &fetched, parsed).await?)
     }
 
-    async fn feed_id_by_url(&self, url: &str) -> Result<Option<Id>, sqlx::Error> {
+    pub(super) async fn feed_id_by_url(&self, url: &str) -> Result<Option<Id>, sqlx::Error> {
         Ok(
             sqlx::query_as::<_, (Id,)>("SELECT id FROM feeds WHERE url = ?")
                 .bind(url)
@@ -281,9 +281,15 @@ impl Core {
         let now = self.clock.now();
         let mut tx = self.db.begin().await?;
         sqlx::query(
-            "UPDATE feeds SET title = COALESCE(?, title), site_url = ?, icon_url = ?,
-                              etag = ?, last_modified = ?
-             WHERE id = ?",
+            // An imported name equal to the feed's own title is not a local
+            // rename: drop it on the first fetch so the title tracks upstream.
+            "UPDATE feeds SET title = COALESCE(?1, title),
+                              title_override = CASE
+                                  WHEN last_fetched_at IS NULL AND title_override = ?1 THEN NULL
+                                  ELSE title_override END,
+                              site_url = COALESCE(?2, site_url), icon_url = ?3,
+                              etag = ?4, last_modified = ?5
+             WHERE id = ?6",
         )
         .bind(&parsed.title)
         .bind(&parsed.site_url)

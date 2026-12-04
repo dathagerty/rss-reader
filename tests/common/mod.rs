@@ -9,8 +9,10 @@ use std::sync::Arc;
 
 use rss_reader::clock::FakeClock;
 use rss_reader::{App, Config};
+use scraper::{Html, Selector};
 use tempfile::TempDir;
-use wiremock::MockServer;
+use wiremock::matchers::path as path_is;
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 pub struct TestApp {
     pub addr: SocketAddr,
@@ -102,6 +104,120 @@ impl TestApp {
 
     pub async fn login(&self, password: &str) -> reqwest::Response {
         self.visitor().login(password).await
+    }
+
+    /// A fresh instance with the owner already logged in.
+    pub async fn spawn_logged_in() -> TestApp {
+        let app = Self::spawn().await;
+        app.set_password("correct horse battery").await;
+        app
+    }
+
+    /// Serve `body` from the mock upstream at `path`, replacing anything
+    /// previously served there.
+    pub async fn serve(&self, path: &str, content_type: &str, body: impl Into<String>) {
+        self.upstream.reset().await;
+        self.serve_also(path, content_type, body).await;
+    }
+
+    /// Serve an additional upstream path without clearing existing ones.
+    pub async fn serve_also(&self, path: &str, content_type: &str, body: impl Into<String>) {
+        Mock::given(path_is(path))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", content_type)
+                    .set_body_string(body.into()),
+            )
+            .mount(&self.upstream)
+            .await;
+    }
+
+    pub fn upstream_url(&self, path: &str) -> String {
+        format!("{}{}", self.upstream.uri(), path)
+    }
+
+    /// Subscribe through the web UI; returns the response to the form post.
+    pub async fn subscribe(&self, url: &str) -> reqwest::Response {
+        self.post_form("/feeds", &[("url", url)]).await
+    }
+
+    pub async fn page(&self, path: &str) -> Page {
+        let res = self.get(path).await;
+        assert_eq!(res.status(), 200, "GET {path}");
+        Page::new(&res.text().await.unwrap())
+    }
+
+    /// Open an Article as a browser would: load the page, then perform the
+    /// request the page fires on load (marking it Read).
+    pub async fn open_article(&self, href: &str) -> Page {
+        let page = self.page(href).await;
+        for on_load in page.attrs("[hx-trigger~=load][hx-post]", "hx-post") {
+            let res = self.post_form(&on_load, &[]).await;
+            assert!(
+                res.status().is_success(),
+                "on-load POST {on_load}: {}",
+                res.status()
+            );
+        }
+        page
+    }
+}
+
+/// A parsed HTML page.
+pub struct Page(Html);
+
+impl Page {
+    pub fn new(html: &str) -> Page {
+        Page(Html::parse_document(html))
+    }
+
+    /// Trimmed text of every element matching `selector`, in document order.
+    pub fn texts(&self, selector: &str) -> Vec<String> {
+        let sel = Selector::parse(selector).unwrap();
+        self.0
+            .select(&sel)
+            .map(|e| {
+                e.text()
+                    .collect::<String>()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect()
+    }
+
+    pub fn text(&self, selector: &str) -> String {
+        let texts = self.texts(selector);
+        assert_eq!(
+            texts.len(),
+            1,
+            "expected exactly one {selector}, got {texts:?}"
+        );
+        texts.into_iter().next().unwrap()
+    }
+
+    pub fn attrs(&self, selector: &str, attr: &str) -> Vec<String> {
+        let sel = Selector::parse(selector).unwrap();
+        self.0
+            .select(&sel)
+            .filter_map(|e| e.value().attr(attr).map(str::to_owned))
+            .collect()
+    }
+
+    pub fn html(&self, selector: &str) -> String {
+        let sel = Selector::parse(selector).unwrap();
+        self.0.select(&sel).map(|e| e.inner_html()).collect()
+    }
+
+    /// The href of the link whose text is exactly `text`.
+    pub fn link(&self, text: &str) -> String {
+        let sel = Selector::parse("a").unwrap();
+        self.0
+            .select(&sel)
+            .find(|a| a.text().collect::<String>().trim() == text)
+            .and_then(|a| a.value().attr("href"))
+            .unwrap_or_else(|| panic!("no link with text {text:?}"))
+            .to_owned()
     }
 }
 

@@ -4,11 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}RSS Reader{% endblock %}</title>
+  <script src="/static/htmx.min.js" defer></script>
   <style>
     :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-    body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+    body { max-width: 46rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
     form.stack { display: grid; gap: .75rem; max-width: 20rem; }
+    form.inline { display: flex; gap: .5rem; flex-wrap: wrap; }
+    form.inline input[type=url] { flex: 1; min-width: 12rem; }
     .error { color: #b00020; }
+    ul.plain { list-style: none; padding: 0; }
+    .feed, .article { padding: .25rem 0; }
+    .unread-count { color: GrayText; margin-left: .5rem; }
+    .meta { color: GrayText; font-size: .875rem; display: block; }
+    .article.read .title { color: GrayText; }
+    .article-body img { max-width: 100%; height: auto; }
+    nav.top { display: flex; gap: 1rem; align-items: baseline; }
+    nav.top form { margin-left: auto; }
   </style>
 </head>
 <body>

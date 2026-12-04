@@ -1,6 +1,23 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>RSS Reader</h1>
-<p>No Feeds yet.</p>
-<form method="post" action="/logout"><button type="submit">Log out</button></form>
+{% include "_nav.html" %}
+<h1>Unread</h1>
+<form class="inline" method="post" action="/feeds">
+  <input type="url" name="url" placeholder="Feed URL" required value="{{ url }}">
+  <button type="submit">Subscribe</button>
+</form>
+{% if let Some(error) = error %}<p class="error">{{ error }}</p>{% endif %}
+<section>
+  <h2>Feeds</h2>
+  {% if feeds.is_empty() %}<p>No Feeds yet.</p>{% endif %}
+  <ul class="plain feeds">
+  {% for f in feeds %}
+    <li class="feed"><a class="title" href="/feeds/{{ f.id }}">{{ f.title }}</a><span class="unread-count">{{ f.unread }}</span></li>
+  {% endfor %}
+  </ul>
+</section>
+<section>
+  <h2>Articles</h2>
+  {% include "_article_list.html" %}
+</section>
 {% endblock %}

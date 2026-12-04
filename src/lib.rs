@@ -3,6 +3,9 @@
 pub mod clock;
 pub mod config;
 pub mod core;
+mod fetch;
+mod parse;
+mod sanitize;
 mod web;
 
 use std::sync::Arc;

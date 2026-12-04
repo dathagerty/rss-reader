@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ article.title }}{% endblock %}
+{% block content %}
+{% include "_nav.html" %}
+<article>
+  <h1>{{ article.title }}</h1>
+  <p class="meta">
+    <a class="article-feed" href="/feeds/{{ article.feed_id }}">{{ article.feed_title }}</a>
+    {% if let Some(author) = article.author %} · {{ author }}{% endif %}
+    {% if let Some(date) = article.published_at %} · {{ date.format("%Y-%m-%d %H:%M") }}{% endif %}
+    {% if let Some(link) = article.link %} · <a class="original" href="{{ link }}" rel="noopener noreferrer">Original</a>{% endif %}
+  </p>
+  <div class="article-body">{{ article.feed_content|safe }}</div>
+</article>
+{% if !article.is_read %}<div hx-post="/articles/{{ article.id }}/read" hx-trigger="load" hx-swap="none"></div>{% endif %}
+{% endblock %}

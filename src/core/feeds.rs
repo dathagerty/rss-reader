@@ -32,6 +32,10 @@ pub struct Feed {
     pub consecutive_failures: i64,
     pub last_error: Option<String>,
     pub unsubscribed: bool,
+    pub description: Option<String>,
+    /// "RSS", "Atom", "JSON Feed", or "standard.site"; unknown until fetched.
+    pub format: Option<String>,
+    pub folder_name: Option<String>,
 }
 
 impl Feed {
@@ -240,6 +244,7 @@ impl Core {
         .bind(next_poll)
         .fetch_one(&mut *tx)
         .await?;
+        record_details(&mut tx, id, parsed.description.as_deref(), parsed.format).await?;
         store_articles(&mut tx, id, parsed.articles, now).await?;
         tx.commit().await?;
         if let Err(err) = self.extract_pending(id).await {
@@ -304,12 +309,13 @@ impl Core {
 
     pub async fn feed(&self, id: Id) -> anyhow::Result<Option<Feed>> {
         Ok(sqlx::query_as(
-            "SELECT id, url, COALESCE(title_override, title) AS title, title AS source_title,
-                    title_override, folder_id, poll_interval_minutes, extract_content,
-                    epub_images, site_url, icon_url,
-                    last_fetched_at, consecutive_failures, last_error,
-                    unsubscribed_at IS NOT NULL AS unsubscribed
-             FROM feeds WHERE id = ?",
+            "SELECT f.id, f.url, COALESCE(f.title_override, f.title) AS title,
+                    f.title AS source_title, f.title_override, f.folder_id,
+                    f.poll_interval_minutes, f.extract_content, f.epub_images, f.site_url,
+                    f.icon_url, f.last_fetched_at, f.consecutive_failures, f.last_error,
+                    f.unsubscribed_at IS NOT NULL AS unsubscribed, f.description, f.format,
+                    fo.name AS folder_name
+             FROM feeds f LEFT JOIN folders fo ON fo.id = f.folder_id WHERE f.id = ?",
         )
         .bind(id)
         .fetch_optional(&self.db)
@@ -425,6 +431,13 @@ impl Core {
         .bind(&fetched.validators.last_modified)
         .bind(feed.id)
         .execute(&mut *tx)
+        .await?;
+        record_details(
+            &mut tx,
+            feed.id,
+            parsed.description.as_deref(),
+            parsed.format,
+        )
         .await?;
         store_articles(&mut tx, feed.id, parsed.articles, now).await?;
         tx.commit().await?;
@@ -566,6 +579,22 @@ pub(super) async fn store_articles(
                 .await?;
         }
     }
+    Ok(())
+}
+
+/// Store a Feed's own description and its display format.
+pub(super) async fn record_details(
+    tx: &mut Transaction<'_, Sqlite>,
+    feed_id: Id,
+    description: Option<&str>,
+    format: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE feeds SET description = ?, format = ? WHERE id = ?")
+        .bind(description)
+        .bind(format)
+        .bind(feed_id)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 

@@ -73,9 +73,10 @@ impl Core {
             .foreign_keys(true);
         let db = SqlitePool::connect_with(options).await?;
         sqlx::migrate!().run(&db).await?;
-        let fetcher = Fetcher::new(std::time::Duration::from_secs(
-            config.fetch_timeout_seconds.max(1),
-        ));
+        let fetcher = Fetcher::new(
+            std::time::Duration::from_secs(config.fetch_timeout_seconds.max(1)),
+            &config.user_agent,
+        );
         let core = Core {
             db,
             clock,

@@ -43,9 +43,9 @@ pub enum Conditional {
 }
 
 impl Fetcher {
-    pub fn new(timeout: Duration) -> Fetcher {
+    pub fn new(timeout: Duration, user_agent: &str) -> Fetcher {
         let client = reqwest::Client::builder()
-            .user_agent(concat!("rss-reader/", env!("CARGO_PKG_VERSION")))
+            .user_agent(user_agent)
             .timeout(timeout)
             .build()
             .expect("HTTP client builds");

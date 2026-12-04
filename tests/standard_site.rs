@@ -403,3 +403,16 @@ async fn a_bare_domain_that_is_not_a_website_is_tried_as_a_handle() {
     assert!(location(&res).starts_with("/feeds/"), "{}", res.status());
     assert_eq!(app.page("/").await.texts(".feed .title"), ["Alice Writes"]);
 }
+
+#[tokio::test]
+async fn a_publications_description_and_format_are_shown() {
+    let app = new_app().await;
+    alice(&app, "https://alice.example").await;
+    documents(&app, vec![]).await;
+
+    let feed = location(&app.subscribe(PUB_URI).await).to_owned();
+
+    let page = app.page(&feed).await;
+    assert_eq!(page.text(".feed-description"), "Essays");
+    assert_eq!(page.text(".feed-format"), "standard.site");
+}

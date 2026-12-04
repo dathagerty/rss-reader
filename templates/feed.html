@@ -2,8 +2,11 @@
 {% block title %}{{ feed.title }}{% endblock %}
 {% block content %}
 {% include "_nav.html" %}
-<h1>{{ feed.title }}</h1>
+<h1>{% if let Some(icon) = feed.icon_url %}<img class="feed-icon" src="{{ icon }}" alt="" width="32" height="32"> {% endif %}{{ feed.title }}</h1>
+{% if let Some(description) = feed.description %}<p class="feed-description">{{ description }}</p>{% endif %}
 <p class="meta">
+  {% if let Some(format) = feed.format %}<span class="feed-format">{{ format }}</span> · {% endif %}
+  {% if let Some(folder) = feed.folder_name %}<a class="feed-folder" href="/folders/{{ feed.folder_id.unwrap_or_default() }}">{{ folder }}</a> · {% endif %}
   {% if let Some(site) = feed.site_url %}<a href="{{ site }}" rel="noopener noreferrer">{{ site }}</a> · {% endif %}
   <a href="{{ feed.url }}" rel="noopener noreferrer">feed</a>
   {% if let Some(at) = feed.last_fetched_at %} · updated {{ at.format("%Y-%m-%d %H:%M") }}{% endif %}

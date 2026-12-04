@@ -39,6 +39,8 @@ pub struct Config {
     /// `X-Forwarded-For`. Enable only behind a reverse proxy that sets it;
     /// otherwise clients could pick their own address.
     pub trust_forwarded_for: bool,
+    /// User-Agent sent on every outbound request.
+    pub user_agent: String,
 }
 
 impl Default for Config {
@@ -57,6 +59,7 @@ impl Default for Config {
             unread_cap_per_feed: 1000,
             digest_size: 50,
             trust_forwarded_for: false,
+            user_agent: concat!("rss-reader/", env!("CARGO_PKG_VERSION")).into(),
         }
     }
 }

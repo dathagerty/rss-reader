@@ -1,7 +1,7 @@
 //! standard.site Publications followed as Feeds (ADR 0002): polled by
 //! listing the publisher's PDS, never via the firehose.
 
-use super::feeds::{KIND_STANDARD_SITE, SubscribeError, store_articles};
+use super::feeds::{KIND_STANDARD_SITE, SubscribeError, record_details, store_articles};
 use super::{Candidate, Core, FeedFormat, Id};
 use crate::standard_site::{AtUri, Publication};
 
@@ -35,6 +35,13 @@ impl Core {
         .bind(&publication.pds)
         .bind(&publication.url)
         .fetch_one(&mut *tx)
+        .await?;
+        record_details(
+            &mut tx,
+            id,
+            publication.description.as_deref(),
+            "standard.site",
+        )
         .await?;
         store_articles(&mut tx, id, documents, now).await?;
         tx.commit().await?;
@@ -73,6 +80,13 @@ impl Core {
         .bind(&publication.url)
         .bind(id)
         .execute(&mut *tx)
+        .await?;
+        record_details(
+            &mut tx,
+            id,
+            publication.description.as_deref(),
+            "standard.site",
+        )
         .await?;
         store_articles(&mut tx, id, documents, now).await?;
         tx.commit().await?;

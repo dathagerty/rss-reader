@@ -51,6 +51,7 @@ pub struct Publication {
     pub did: String,
     pub pds: String,
     pub name: String,
+    pub description: Option<String>,
     pub url: Option<String>,
     pub icon_url: Option<String>,
 }
@@ -256,6 +257,7 @@ fn publication_from(uri: &str, did: &str, pds: &str, record: &Value) -> Publicat
         did: did.to_owned(),
         pds: pds.to_owned(),
         name: text("name").unwrap_or("Untitled Publication").to_owned(),
+        description: text("description").map(str::to_owned),
         url: text("url").map(str::to_owned),
         icon_url,
     }

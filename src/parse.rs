@@ -12,6 +12,9 @@ pub struct NotAFeed(String);
 
 pub struct ParsedFeed {
     pub title: Option<String>,
+    pub description: Option<String>,
+    /// "RSS", "Atom", or "JSON Feed".
+    pub format: &'static str,
     pub site_url: Option<String>,
     pub icon_url: Option<String>,
     pub articles: Vec<ParsedArticle>,
@@ -44,9 +47,21 @@ pub fn syndication(body: &[u8], url: &str) -> Result<ParsedFeed, NotAFeed> {
         .find(|l| is_alternate(l))
         .map(|l| l.href.clone());
     let icon_url = feed.icon.or(feed.logo).map(|i| i.uri);
+    let format = match feed.feed_type {
+        feed_rs::model::FeedType::Atom => "Atom",
+        feed_rs::model::FeedType::JSON => "JSON Feed",
+        _ => "RSS",
+    };
+    let description = feed
+        .description
+        .as_ref()
+        .map(plain)
+        .filter(|d| !d.is_empty());
     let articles = feed.entries.into_iter().map(article).collect();
     Ok(ParsedFeed {
         title: feed.title.map(|t| plain(&t)).filter(|t| !t.is_empty()),
+        description,
+        format,
         site_url,
         icon_url,
         articles,

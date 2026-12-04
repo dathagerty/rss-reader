@@ -268,3 +268,28 @@ async fn an_imported_name_matching_the_feeds_own_title_is_not_kept_as_a_local_na
 
     assert_eq!(settings.attrs("input[name=title]", "value"), [""]);
 }
+
+#[tokio::test]
+async fn importing_a_feed_kept_only_for_starred_articles_follows_it_again() {
+    let app = TestApp::spawn_logged_in().await;
+    let feed = app.feed_with("/kept.xml", "Kept", &["Treasure"]).await;
+    let article = app.page("/").await.link("Treasure");
+    app.submit(&app.page(&article).await, "form.star").await;
+    app.post_form(&format!("{feed}/unsubscribe"), &[]).await;
+    assert!(app.page("/").await.texts(".feed").is_empty());
+
+    let res = import(
+        &app,
+        &opml(&format!(
+            r#"<outline type="rss" text="Kept" xmlUrl="{}"/>"#,
+            app.upstream_url("/kept.xml")
+        )),
+    )
+    .await;
+
+    assert_eq!(
+        Page::new(&res.text().await.unwrap()).text(".added-count"),
+        "1"
+    );
+    assert_eq!(app.page("/").await.texts(".feed .title"), ["Kept"]);
+}

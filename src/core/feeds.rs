@@ -529,6 +529,7 @@ pub(super) async fn store_articles(
 }
 
 pub(super) const KIND_STANDARD_SITE: &str = "standard_site";
+pub(super) const KIND_SYNDICATION: &str = "syndication";
 
 /// `@alice.example` or a bare domain-like handle (no scheme, no path).
 fn as_handle(input: &str) -> Option<&str> {

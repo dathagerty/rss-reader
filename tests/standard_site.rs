@@ -327,3 +327,67 @@ async fn publications_extract_full_text_by_default_when_documents_have_a_link() 
         "no link: extraction not attempted"
     );
 }
+
+#[tokio::test]
+async fn publications_round_trip_through_opml() {
+    let app = new_app().await;
+    alice(&app, "https://alice.example").await;
+    documents(&app, vec![doc("d1", "Kept", Some("/kept"), "Text.")]).await;
+    let res = app.subscribe(PUB_URI).await;
+    let feed = location(&res).to_owned();
+    app.post_form("/folders", &[("name", "AT")]).await;
+    let folder = app
+        .page("/folders")
+        .await
+        .link("AT")
+        .trim_start_matches("/folders/")
+        .to_owned();
+    app.post_form(
+        &format!("{feed}/settings"),
+        &[("title", ""), ("folder", &folder), ("interval", "")],
+    )
+    .await;
+    let exported = app.get("/opml/export").await.text().await.unwrap();
+    assert!(exported.contains(PUB_URI), "{exported}");
+
+    let fresh = new_app().await;
+    alice(&fresh, "https://alice.example").await;
+    documents(&fresh, vec![doc("d1", "Kept", Some("/kept"), "Text.")]).await;
+    let report = fresh
+        .post_file("/opml/import", "file", "subs.opml", &exported)
+        .await;
+    assert_eq!(
+        Page::new(&report.text().await.unwrap()).text(".added-count"),
+        "1"
+    );
+    fresh.advance(Duration::minutes(1)).await;
+
+    let home = fresh.page("/").await;
+    assert_eq!(home.texts(".folder .feed .title"), ["Alice Writes"]);
+    assert_eq!(home.texts(".article .title"), ["Kept"]);
+    let feed = home.link("Alice Writes");
+    let settings = fresh.page(&format!("{feed}/settings")).await;
+    assert_eq!(
+        settings.attrs("input[name=title]", "value"),
+        [""],
+        "outline name equal to the Publication's is not a local name"
+    );
+}
+
+#[tokio::test]
+async fn opml_rejects_at_uris_that_are_not_publications() {
+    let app = new_app().await;
+    let opml = format!(
+        r#"<?xml version="1.0"?><opml version="2.0"><body>
+<outline type="rss" text="A post" xmlUrl="at://{DID}/app.bsky.feed.post/abc"/></body></opml>"#
+    );
+
+    let report = app
+        .post_file("/opml/import", "file", "subs.opml", &opml)
+        .await;
+
+    assert_eq!(
+        Page::new(&report.text().await.unwrap()).text(".failed-count"),
+        "1"
+    );
+}

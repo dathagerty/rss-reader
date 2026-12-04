@@ -134,3 +134,45 @@ async fn a_page_without_feeds_says_so() {
     let error = common::Page::new(&res.text().await.unwrap()).text(".error");
     assert!(error.to_lowercase().contains("no feeds"), "{error}");
 }
+
+#[tokio::test]
+async fn a_site_address_without_a_scheme_runs_discovery() {
+    let app = TestApp::spawn_logged_in().await;
+    app.serve(
+        "/blog/",
+        "text/html",
+        page(r#"<link rel="alternate" type="application/rss+xml" title="Posts" href="/blog/feed.xml">"#),
+    )
+    .await;
+    app.serve_also("/blog/feed.xml", "application/rss+xml", RSS_BODY)
+        .await;
+    // The mock speaks plain HTTP, so this also exercises the http fallback.
+    let bare = app
+        .upstream_url("/blog/")
+        .trim_start_matches("http://")
+        .to_owned();
+
+    let res = app.subscribe(&bare).await;
+
+    assert!(location(&res).starts_with("/feeds/"), "{}", res.status());
+    assert_eq!(app.page("/").await.texts(".feed .title"), ["Found Blog"]);
+}
+
+#[tokio::test]
+async fn when_neither_a_site_nor_a_handle_works_the_error_says_so() {
+    let app =
+        TestApp::spawn_with_upstream(|c, upstream| c.handle_resolver_url = upstream.to_owned())
+            .await;
+    app.set_password("correct horse battery").await;
+
+    let res = app.subscribe("nothing-here.invalid").await;
+
+    assert_eq!(res.status(), 422);
+    let error = common::Page::new(&res.text().await.unwrap())
+        .text(".error")
+        .to_lowercase();
+    assert!(
+        error.contains("website") && error.contains("handle"),
+        "{error}"
+    );
+}

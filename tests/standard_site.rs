@@ -391,3 +391,15 @@ async fn opml_rejects_at_uris_that_are_not_publications() {
         "1"
     );
 }
+
+#[tokio::test]
+async fn a_bare_domain_that_is_not_a_website_is_tried_as_a_handle() {
+    let app = new_app().await;
+    alice(&app, "https://alice.example").await;
+    documents(&app, vec![doc("d1", "Via handle", Some("/h"), "x")]).await;
+
+    let res = app.subscribe("alice.example").await;
+
+    assert!(location(&res).starts_with("/feeds/"), "{}", res.status());
+    assert_eq!(app.page("/").await.texts(".feed .title"), ["Alice Writes"]);
+}

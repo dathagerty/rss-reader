@@ -59,6 +59,12 @@ pub enum SubscribeError {
     NoFeedsFound { url: String },
     #[error("standard.site: {0}")]
     Publication(#[from] crate::standard_site::AtError),
+    #[error("Found nothing for {input}: as a website, {site}; as a handle, {handle}")]
+    Neither {
+        input: String,
+        site: String,
+        handle: String,
+    },
     #[error(transparent)]
     Other(#[from] anyhow::Error),
 }
@@ -90,32 +96,67 @@ pub enum AddFeed {
 impl Core {
     /// Add a Feed from any URL: a feed itself, or a page advertising feeds.
     /// A single advertised feed is subscribed to directly.
-    pub async fn add_feed(&self, url: &str) -> Result<AddFeed, SubscribeError> {
-        let url = url.trim();
-        if url.starts_with("at://") {
-            return Ok(AddFeed::Subscribed(self.subscribe(url).await?));
+    pub async fn add_feed(&self, input: &str) -> Result<AddFeed, SubscribeError> {
+        let input = input.trim();
+        if input.starts_with("at://") {
+            return Ok(AddFeed::Subscribed(self.subscribe(input).await?));
         }
-        if let Some(actor) = as_handle(url) {
-            let mut publications = self.atproto.publications_of(actor).await?;
-            return match publications.len() {
-                0 => Err(SubscribeError::NoFeedsFound {
-                    url: url.to_owned(),
-                }),
-                1 => Ok(AddFeed::Subscribed(
-                    self.subscribe(&publications.remove(0).uri).await?,
-                )),
-                _ => Ok(AddFeed::Choose(
-                    publications
-                        .into_iter()
-                        .map(|p| Candidate {
-                            url: p.uri,
-                            title: Some(p.name),
-                            format: FeedFormat::StandardSite,
-                        })
-                        .collect(),
-                )),
-            };
+        if let Some(handle) = input.strip_prefix('@') {
+            return self.add_by_handle(handle).await;
         }
+        if input.contains("://") {
+            return self.add_from_url(input).await;
+        }
+        // No scheme: a website first (https, then http if it can't be
+        // reached), and only then, for something domain-like, a handle.
+        let site = match self.add_from_url(&format!("https://{input}")).await {
+            Err(SubscribeError::Fetch(_)) => self.add_from_url(&format!("http://{input}")).await,
+            other => other,
+        };
+        let site_error = match site {
+            Err(SubscribeError::Other(err)) => return Err(SubscribeError::Other(err)),
+            Err(err) => err,
+            found => return found,
+        };
+        if !looks_like_handle(input) {
+            return Err(site_error);
+        }
+        match self.add_by_handle(input).await {
+            Err(SubscribeError::Other(err)) => Err(SubscribeError::Other(err)),
+            Err(handle_error) => Err(SubscribeError::Neither {
+                input: input.to_owned(),
+                site: site_error.to_string(),
+                handle: handle_error.to_string(),
+            }),
+            found => found,
+        }
+    }
+
+    /// The Publications in a handle's AT Protocol repository.
+    async fn add_by_handle(&self, handle: &str) -> Result<AddFeed, SubscribeError> {
+        let mut publications = self.atproto.publications_of(handle).await?;
+        match publications.len() {
+            0 => Err(SubscribeError::NoFeedsFound {
+                url: format!("@{handle}"),
+            }),
+            1 => Ok(AddFeed::Subscribed(
+                self.subscribe(&publications.remove(0).uri).await?,
+            )),
+            _ => Ok(AddFeed::Choose(
+                publications
+                    .into_iter()
+                    .map(|p| Candidate {
+                        url: p.uri,
+                        title: Some(p.name),
+                        format: FeedFormat::StandardSite,
+                    })
+                    .collect(),
+            )),
+        }
+    }
+
+    /// A feed URL, or a page whose advertised feeds are discovered.
+    async fn add_from_url(&self, url: &str) -> Result<AddFeed, SubscribeError> {
         if let Some(id) = self.feed_id_by_url(url).await? {
             self.resubscribe(id).await?;
             self.refresh_feed(id).await?;
@@ -531,14 +572,9 @@ pub(super) async fn store_articles(
 pub(super) const KIND_STANDARD_SITE: &str = "standard_site";
 pub(super) const KIND_SYNDICATION: &str = "syndication";
 
-/// `@alice.example` or a bare domain-like handle (no scheme, no path).
-fn as_handle(input: &str) -> Option<&str> {
-    let handle = input.strip_prefix('@').unwrap_or(input);
-    let looks_like_domain = handle.contains('.')
-        && !handle.contains("://")
-        && !handle.contains('/')
-        && !handle.contains(char::is_whitespace);
-    (input.starts_with('@') || (looks_like_domain && !input.contains(':'))).then_some(handle)
+/// Domain-like text (`alice.example`) that could be an AT Protocol handle.
+fn looks_like_handle(input: &str) -> bool {
+    input.contains('.') && !input.contains(['/', ':', '@']) && !input.contains(char::is_whitespace)
 }
 
 fn fallback_title(url: &str) -> String {

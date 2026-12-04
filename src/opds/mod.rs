@@ -693,7 +693,11 @@ struct ArticleRef<'a> {
 
 /// An Article entry: one EPUB acquisition, plus the Feed icon as cover.
 fn article_entry(a: &ArticleRef) -> Entry {
-    let href = format!("/opds/articles/{}/{}.epub", a.id, epub::file_stem(a.title));
+    let href = format!(
+        "/opds/articles/{0}/{1}-{0}.epub",
+        a.id,
+        epub::file_stem(a.title)
+    );
     let mut entry = Entry::new(
         &format!("urn:rss-reader:article:{}", a.id),
         a.title,

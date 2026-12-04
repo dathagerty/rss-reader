@@ -244,9 +244,7 @@ async fn the_file_name_includes_scope_and_date() {
     let digest = create(&app, "New Digest: All unread").await;
 
     assert!(
-        digest
-            .file_name
-            .contains("digest-all-unread-2026-01-01.epub"),
+        digest.file_name.contains("digest-all-unread-2026-01-01-"),
         "{}",
         digest.file_name
     );
@@ -354,4 +352,20 @@ async fn digests_whose_articles_are_all_gone_are_pruned() {
 
     let previous = entry_href(&app, "/opds/digests", "Previous Digests", "subsection").await;
     assert!(titles(&app, &previous).await.is_empty());
+}
+
+#[tokio::test]
+async fn two_digests_of_the_same_scope_on_the_same_day_get_different_names() {
+    let app = TestApp::spawn_logged_in().await;
+    two_feeds(&app).await;
+
+    let first = create(&app, "New Digest: All unread").await;
+    let second = create(&app, "New Digest: All unread").await;
+
+    assert_ne!(first.file_name, second.file_name);
+    assert!(
+        second.file_name.contains("digest-all-unread-2026-01-01"),
+        "{}",
+        second.file_name
+    );
 }

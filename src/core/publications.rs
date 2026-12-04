@@ -40,7 +40,7 @@ impl Core {
             &mut tx,
             id,
             publication.description.as_deref(),
-            "standard.site",
+            FeedFormat::StandardSite.label(),
         )
         .await?;
         store_articles(&mut tx, id, documents, now).await?;
@@ -85,7 +85,7 @@ impl Core {
             &mut tx,
             id,
             publication.description.as_deref(),
-            "standard.site",
+            FeedFormat::StandardSite.label(),
         )
         .await?;
         store_articles(&mut tx, id, documents, now).await?;

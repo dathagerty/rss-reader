@@ -17,29 +17,36 @@ pub(super) struct Throttle {
 }
 
 impl Throttle {
-    /// How long `client` must wait before trying again, if at all.
-    pub(super) fn wait(&self, client: &str, now: DateTime<Utc>) -> Option<Duration> {
+    /// Count an attempt by `client` before its password is checked, so
+    /// parallel guesses cannot all slip past the limit. `Err` carries how
+    /// long the client must wait. A success clears the count.
+    pub(super) fn attempt(&self, client: &str, now: DateTime<Utc>) -> Result<(), Duration> {
         let mut failures = self.failures.lock().unwrap();
-        let recent = failures.get_mut(client)?;
-        while recent.front().is_some_and(|t| now - *t >= WINDOW) {
-            recent.pop_front();
-        }
-        if recent.len() < MAX_FAILURES {
-            return None;
-        }
-        let oldest = *recent.front()?;
-        Some((oldest + WINDOW - now).max(Duration::seconds(1)))
-    }
-
-    pub(super) fn failed(&self, client: &str, now: DateTime<Utc>) {
-        let mut failures = self.failures.lock().unwrap();
-        if failures.len() >= MAX_CLIENTS && !failures.contains_key(client) {
+        if let Some(recent) = failures.get_mut(client) {
+            while recent.front().is_some_and(|t| now - *t >= WINDOW) {
+                recent.pop_front();
+            }
+            if recent.len() >= MAX_FAILURES {
+                let oldest = *recent.front().expect("non-empty");
+                return Err((oldest + WINDOW - now).max(Duration::seconds(1)));
+            }
+        } else if failures.len() >= MAX_CLIENTS {
+            // Make room: forget idle clients, else the least recently active.
             failures.retain(|_, times| times.back().is_some_and(|t| now - *t < WINDOW));
+            if failures.len() >= MAX_CLIENTS
+                && let Some(stalest) = failures
+                    .iter()
+                    .min_by_key(|(_, times)| times.back().copied())
+                    .map(|(key, _)| key.clone())
+            {
+                failures.remove(&stalest);
+            }
         }
         failures
             .entry(client.to_owned())
             .or_default()
             .push_back(now);
+        Ok(())
     }
 
     pub(super) fn succeeded(&self, client: &str) {

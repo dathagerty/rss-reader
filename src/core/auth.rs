@@ -84,15 +84,13 @@ impl Core {
         client: &str,
         password: &str,
     ) -> anyhow::Result<PasswordCheck> {
-        let now = self.clock.now();
-        if let Some(retry_after) = self.throttle.wait(client, now) {
+        if let Err(retry_after) = self.throttle.attempt(client, self.clock.now()) {
             return Ok(PasswordCheck::Throttled { retry_after });
         }
         if self.password_matches(password).await? {
             self.throttle.succeeded(client);
             Ok(PasswordCheck::Accepted)
         } else {
-            self.throttle.failed(client, now);
             Ok(PasswordCheck::Rejected)
         }
     }

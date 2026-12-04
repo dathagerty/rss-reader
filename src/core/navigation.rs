@@ -111,7 +111,9 @@ impl Core {
                 sql.push("a.feed_id = ").push_bind(*feed);
             }
             ListContext::Folder(folder) => {
-                sql.push("f.folder_id = ").push_bind(*folder);
+                // Same as the Folder page: its unread Articles.
+                sql.push("a.read_at IS NULL AND f.folder_id = ")
+                    .push_bind(*folder);
             }
             ListContext::Search(_) => unreachable!("search handled by rank"),
         }

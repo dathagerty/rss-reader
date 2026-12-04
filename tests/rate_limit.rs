@@ -151,3 +151,18 @@ async fn forwarded_for_is_ignored_unless_trusted() {
         429
     );
 }
+
+#[tokio::test]
+async fn parallel_guesses_cannot_exceed_the_limit() {
+    let app = TestApp::spawn_logged_in().await;
+
+    let attempts = (0..12).map(|_| async { login(&app, "wrong guess").await.status().as_u16() });
+    let statuses = futures::future::join_all(attempts).await;
+
+    assert_eq!(
+        statuses.iter().filter(|s| **s == 401).count(),
+        5,
+        "{statuses:?}"
+    );
+    assert_eq!(login(&app, PASSWORD).await.status(), 429);
+}

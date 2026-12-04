@@ -111,12 +111,9 @@ impl Core {
         if input.contains("://") {
             return self.add_from_url(input).await;
         }
-        // No scheme: a website first (https, then http if it can't be
-        // reached), and only then, for something domain-like, a handle.
-        let site = match self.add_from_url(&format!("https://{input}")).await {
-            Err(SubscribeError::Fetch(_)) => self.add_from_url(&format!("http://{input}")).await,
-            other => other,
-        };
+        // No scheme: a website first (over https; never silently
+        // downgraded), and only then, for something domain-like, a handle.
+        let site = self.add_from_url(&format!("https://{input}")).await;
         let site_error = match site {
             Err(SubscribeError::Other(err)) => return Err(SubscribeError::Other(err)),
             Err(err) => err,
@@ -398,9 +395,15 @@ impl Core {
         if feed.kind == KIND_STANDARD_SITE {
             return self.refresh_publication(feed.id, &feed.url).await;
         }
-        let validators = Validators {
-            etag: feed.etag.clone(),
-            last_modified: feed.last_modified.clone(),
+        // Until the format and description are known (Feeds stored before
+        // they were recorded), fetch in full rather than accept a 304.
+        let validators = if feed.format.is_some() {
+            Validators {
+                etag: feed.etag.clone(),
+                last_modified: feed.last_modified.clone(),
+            }
+        } else {
+            Validators::default()
         };
         let fetched = match self.fetcher.get_conditional(&feed.url, &validators).await? {
             Conditional::NotModified => return Ok(()),
@@ -478,7 +481,8 @@ impl Core {
 
     async fn poll_state(&self, id: Id) -> anyhow::Result<Option<PollState>> {
         Ok(sqlx::query_as(
-            "SELECT id, url, kind, etag, last_modified, poll_interval_minutes, consecutive_failures
+            "SELECT id, url, kind, format, etag, last_modified, poll_interval_minutes,
+                    consecutive_failures
              FROM feeds WHERE id = ?",
         )
         .bind(id)
@@ -503,6 +507,8 @@ pub(super) struct PollState {
     id: Id,
     url: String,
     kind: String,
+    /// NULL for Feeds stored before formats were recorded.
+    format: Option<String>,
     etag: Option<String>,
     last_modified: Option<String>,
     poll_interval_minutes: Option<i64>,

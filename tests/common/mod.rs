@@ -113,6 +113,16 @@ impl TestApp {
             .unwrap()
     }
 
+    /// Submit the form matching `selector` on `page`.
+    pub async fn submit(&self, page: &Page, selector: &str) -> reqwest::Response {
+        let (action, fields) = page.form(selector);
+        let pairs: Vec<(&str, &str)> = fields
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        self.post_form(&action, &pairs).await
+    }
+
     /// Complete first-run setup; the client is left logged in.
     pub async fn set_password(&self, password: &str) {
         let res = self
@@ -231,7 +241,14 @@ impl TestApp {
     pub async fn open_article(&self, href: &str) -> Page {
         let page = self.page(href).await;
         for on_load in page.attrs("[hx-trigger~=load][hx-post]", "hx-post") {
-            let res = self.post_form(&on_load, &[]).await;
+            let res = self
+                .client
+                .post(self.url(&on_load))
+                .header("Sec-Fetch-Site", "same-origin")
+                .header("HX-Request", "true")
+                .send()
+                .await
+                .unwrap();
             assert!(
                 res.status().is_success(),
                 "on-load POST {on_load}: {}",
@@ -281,6 +298,29 @@ impl Page {
             .select(&sel)
             .filter_map(|e| e.value().attr(attr).map(str::to_owned))
             .collect()
+    }
+
+    /// The action and field values of the form matching `selector`, as a
+    /// browser would submit it.
+    pub fn form(&self, selector: &str) -> (String, Vec<(String, String)>) {
+        let sel = Selector::parse(selector).unwrap();
+        let form = self
+            .0
+            .select(&sel)
+            .next()
+            .unwrap_or_else(|| panic!("no form {selector}"));
+        let inputs = Selector::parse("input[name], select[name], textarea[name]").unwrap();
+        let fields = form
+            .select(&inputs)
+            .map(|i| {
+                let name = i.value().attr("name").unwrap().to_owned();
+                (name, i.value().attr("value").unwrap_or_default().to_owned())
+            })
+            .collect();
+        (
+            form.value().attr("action").unwrap_or_default().to_owned(),
+            fields,
+        )
     }
 
     pub fn html(&self, selector: &str) -> String {

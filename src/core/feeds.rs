@@ -29,6 +29,7 @@ pub struct Feed {
     pub last_fetched_at: Option<DateTime<Utc>>,
     pub consecutive_failures: i64,
     pub last_error: Option<String>,
+    pub unsubscribed: bool,
 }
 
 impl Feed {
@@ -85,6 +86,7 @@ impl Core {
     /// A single advertised feed is subscribed to directly.
     pub async fn add_feed(&self, url: &str) -> Result<AddFeed, SubscribeError> {
         if let Some(id) = self.feed_id_by_url(url).await? {
+            self.resubscribe(id).await?;
             self.refresh_feed(id).await?;
             return Ok(AddFeed::Subscribed(id));
         }
@@ -111,6 +113,7 @@ impl Core {
     /// that is already followed refreshes it.
     pub async fn subscribe(&self, url: &str) -> Result<Id, SubscribeError> {
         if let Some(id) = self.feed_id_by_url(url).await? {
+            self.resubscribe(id).await?;
             self.refresh_feed(id).await?;
             return Ok(id);
         }
@@ -181,7 +184,9 @@ impl Core {
     /// Refresh every Feed whose next poll is due, a few at a time.
     pub async fn refresh_due_feeds(&self) -> anyhow::Result<()> {
         let due: Vec<(Id,)> = sqlx::query_as(
-            "SELECT id FROM feeds WHERE next_poll_at IS NULL OR next_poll_at <= ? ORDER BY next_poll_at",
+            "SELECT id FROM feeds
+             WHERE unsubscribed_at IS NULL AND (next_poll_at IS NULL OR next_poll_at <= ?)
+             ORDER BY next_poll_at",
         )
         .bind(self.clock.now())
         .fetch_all(&self.db)
@@ -207,6 +212,7 @@ impl Core {
                     COALESCE(SUM(a.read_at IS NULL AND a.id IS NOT NULL), 0) AS unread,
                     f.consecutive_failures >= ? AS failing
              FROM feeds f LEFT JOIN articles a ON a.feed_id = f.id
+             WHERE f.unsubscribed_at IS NULL
              GROUP BY f.id
              ORDER BY 2 COLLATE NOCASE",
         )
@@ -219,7 +225,8 @@ impl Core {
         Ok(sqlx::query_as(
             "SELECT id, url, COALESCE(title_override, title) AS title, title AS source_title,
                     title_override, folder_id, poll_interval_minutes, site_url, icon_url,
-                    last_fetched_at, consecutive_failures, last_error
+                    last_fetched_at, consecutive_failures, last_error,
+                    unsubscribed_at IS NOT NULL AS unsubscribed
              FROM feeds WHERE id = ?",
         )
         .bind(id)
@@ -255,9 +262,41 @@ impl Core {
         Ok(())
     }
 
-    /// Stop following a Feed and delete its Articles.
+    /// Stop following a Feed and delete its Articles, except Starred ones.
+    /// If any remain, the Feed is kept (unlisted, not polled) as their source.
     pub async fn unsubscribe(&self, id: Id) -> anyhow::Result<()> {
-        sqlx::query("DELETE FROM feeds WHERE id = ?")
+        let mut tx = self.db.begin().await?;
+        sqlx::query("DELETE FROM articles WHERE feed_id = ? AND starred_at IS NULL")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        let (kept,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM articles WHERE feed_id = ?")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if kept == 0 {
+            sqlx::query("DELETE FROM feeds WHERE id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        } else {
+            sqlx::query(
+                "UPDATE feeds SET unsubscribed_at = ?, folder_id = NULL, etag = NULL,
+                                  last_modified = NULL
+                 WHERE id = ?",
+            )
+            .bind(self.clock.now())
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Follow a previously unsubscribed Feed again (no-op otherwise).
+    pub(super) async fn resubscribe(&self, id: Id) -> anyhow::Result<()> {
+        sqlx::query("UPDATE feeds SET unsubscribed_at = NULL WHERE id = ?")
             .bind(id)
             .execute(&self.db)
             .await?;

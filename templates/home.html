@@ -13,6 +13,11 @@
 </section>
 <section>
   <h2>Articles</h2>
+  {% if !list.articles.is_empty() %}<form class="mark-all-read" method="post" action="/mark-all-read">
+  <input type="hidden" name="scope" value="unread">
+  <input type="hidden" name="as_of" value="{{ as_of.to_rfc3339() }}">
+  <button type="submit">Mark all Read</button>
+</form>{% endif %}
   {% include "_article_list.html" %}
 </section>
 {% endblock %}

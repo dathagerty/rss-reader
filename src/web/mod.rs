@@ -49,7 +49,9 @@ pub fn router(core: Core, config: Arc<Config>) -> Router {
         .route("/folders/{id}/rename", post(organising::rename_folder))
         .route("/folders/{id}/delete", post(organising::delete_folder))
         .route("/articles/{id}", get(reading::article))
-        .route("/articles/{id}/read", post(reading::mark_read))
+        .route("/articles/{id}/{action}", post(reading::set_state))
+        .route("/mark-all-read", post(reading::mark_all_read))
+        .route("/starred", get(reading::starred))
         .route("/logout", post(auth::log_out))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -59,6 +61,7 @@ pub fn router(core: Core, config: Arc<Config>) -> Router {
         .route("/setup", get(auth::setup_page).post(auth::set_password))
         .route("/login", get(auth::login_page).post(auth::log_in))
         .route("/static/htmx.min.js", get(htmx))
+        .route("/static/app.js", get(app_js))
         .merge(authenticated)
         .layer(middleware::from_fn_with_state(state.clone(), require_setup))
         .layer(middleware::from_fn(csrf::reject_cross_origin))
@@ -82,6 +85,17 @@ async fn htmx() -> Response {
             (header::CACHE_CONTROL, "public, max-age=86400"),
         ],
         include_str!("../../static/htmx.min.js"),
+    )
+        .into_response()
+}
+
+async fn app_js() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        include_str!("../../static/app.js"),
     )
         .into_response()
 }

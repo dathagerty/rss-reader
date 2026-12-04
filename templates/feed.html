@@ -14,5 +14,10 @@
 <form class="inline" method="post" action="/feeds/{{ feed.id }}/refresh">
   <button type="submit">Refresh now</button> <a href="/feeds/{{ feed.id }}/settings">Settings</a>
 </form>
+<form class="mark-all-read" method="post" action="/mark-all-read">
+  <input type="hidden" name="scope" value="feed"><input type="hidden" name="id" value="{{ feed.id }}">
+  <input type="hidden" name="as_of" value="{{ as_of.to_rfc3339() }}">
+  <button type="submit">Mark all Read</button>
+</form>
 {% include "_article_list.html" %}
 {% endblock %}

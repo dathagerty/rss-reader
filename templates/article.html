@@ -2,7 +2,7 @@
 {% block title %}{{ article.title }}{% endblock %}
 {% block content %}
 {% include "_nav.html" %}
-<article>
+<article class="{% if article.is_starred %}starred{% endif %}" data-article-id="{{ article.id }}">
   <h1>{{ article.title }}</h1>
   <p class="meta">
     <a class="article-feed" href="/feeds/{{ article.feed_id }}">{{ article.feed_title }}</a>
@@ -10,6 +10,14 @@
     {% if let Some(date) = article.published_at %} · {{ date.format("%Y-%m-%d %H:%M") }}{% endif %}
     {% if let Some(link) = article.link %} · <a class="original" href="{{ link }}" rel="noopener noreferrer">Original</a>{% endif %}
   </p>
+  <div class="actions">
+    <form class="mark-unread" method="post" action="/articles/{{ article.id }}/unread"><input type="hidden" name="back" value="/"><button type="submit">Keep unread</button></form>
+    {% if article.is_starred %}
+    <form class="unstar" method="post" action="/articles/{{ article.id }}/unstar"><button type="submit">Unstar</button></form>
+    {% else %}
+    <form class="star" method="post" action="/articles/{{ article.id }}/star"><button type="submit">Star</button></form>
+    {% endif %}
+  </div>
   <div class="article-body">{{ article.feed_content|safe }}</div>
 </article>
 {% if !article.is_read %}<div hx-post="/articles/{{ article.id }}/read" hx-trigger="load" hx-swap="none"></div>{% endif %}

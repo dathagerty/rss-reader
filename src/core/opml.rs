@@ -80,6 +80,7 @@ impl Core {
     pub async fn export_opml(&self) -> anyhow::Result<String> {
         let rows: Vec<(String, String, Option<String>, Option<Id>)> = sqlx::query_as(
             "SELECT url, COALESCE(title_override, title), site_url, folder_id FROM feeds
+             WHERE unsubscribed_at IS NULL
              ORDER BY COALESCE(title_override, title) COLLATE NOCASE",
         )
         .fetch_all(&self.db)

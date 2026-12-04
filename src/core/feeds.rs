@@ -4,7 +4,7 @@ use chrono::{DateTime, Duration, Utc};
 use futures::StreamExt;
 use sqlx::{Sqlite, Transaction};
 
-use super::{Core, Id};
+use super::{Core, Id, search};
 use crate::discover::{self, Candidate};
 use crate::fetch::{Conditional, FetchError, Fetched, Validators};
 use crate::parse::{self, ParsedArticle, ParsedFeed};
@@ -376,7 +376,7 @@ async fn store_articles(
 ) -> Result<(), sqlx::Error> {
     for article in articles {
         let sort_at: DateTime<Utc> = article.published_at.unwrap_or(now);
-        sqlx::query(
+        let (id,): (Id,) = sqlx::query_as(
             "INSERT INTO articles (feed_id, identity_key, link, title, author, published_at,
                                    updated_at, feed_content, first_seen_at, sort_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -384,7 +384,8 @@ async fn store_articles(
                 link = excluded.link, title = excluded.title, author = excluded.author,
                 published_at = excluded.published_at, updated_at = excluded.updated_at,
                 feed_content = excluded.feed_content,
-                sort_at = COALESCE(excluded.published_at, articles.sort_at)",
+                sort_at = COALESCE(excluded.published_at, articles.sort_at)
+             RETURNING id",
         )
         .bind(feed_id)
         .bind(&article.identity_key)
@@ -396,8 +397,9 @@ async fn store_articles(
         .bind(&article.content)
         .bind(now)
         .bind(sort_at)
-        .execute(&mut **tx)
+        .fetch_one(&mut **tx)
         .await?;
+        search::index_article(tx, id, &article.title, &article.content).await?;
     }
     Ok(())
 }

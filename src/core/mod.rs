@@ -5,11 +5,13 @@ mod articles;
 pub mod auth;
 mod feeds;
 mod folders;
+mod search;
 
 pub use crate::discover::{Candidate, FeedFormat};
 pub use articles::{Article, ArticleList, ArticleSummary, Page};
 pub use feeds::{AddFeed, Feed, FeedSettings, FeedSummary, SubscribeError};
 pub use folders::{FeedTree, Folder, FolderError, FolderGroup};
+pub use search::{SearchHit, SearchResults};
 
 use std::sync::Arc;
 
@@ -45,7 +47,7 @@ impl Core {
             .foreign_keys(true);
         let db = SqlitePool::connect_with(options).await?;
         sqlx::migrate!().run(&db).await?;
-        Ok(Core {
+        let core = Core {
             db,
             clock,
             fetcher: Fetcher::new(),
@@ -53,7 +55,9 @@ impl Core {
                 default_poll_interval_minutes: config.default_poll_interval_minutes.max(1),
                 fetch_concurrency: config.fetch_concurrency.max(1),
             }),
-        })
+        };
+        core.index_missing_articles().await?;
+        Ok(core)
     }
 }
 

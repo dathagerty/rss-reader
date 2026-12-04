@@ -28,3 +28,14 @@ pub fn text_to_html(text: &str) -> String {
         .map(|p| format!("<p>{}</p>", ammonia::clean_text(p.trim())))
         .collect()
 }
+
+/// Visible text of an HTML fragment, for indexing and excerpts.
+pub fn html_to_text(html: &str) -> String {
+    let fragment = scraper::Html::parse_fragment(html);
+    fragment
+        .root_element()
+        .text()
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ")
+}

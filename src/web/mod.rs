@@ -29,6 +29,7 @@ pub fn router(core: Core, config: Arc<Config>) -> Router {
     let authenticated = Router::new()
         .route("/", get(reading::home))
         .route("/feeds", post(reading::subscribe))
+        .route("/search", get(reading::search))
         .route("/feeds/{id}", get(reading::feed))
         .route("/feeds/{id}/refresh", post(reading::refresh))
         .route(

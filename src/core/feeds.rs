@@ -468,17 +468,23 @@ pub(super) async fn store_articles(
     articles: Vec<ParsedArticle>,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
+    let fetched_keys: std::collections::HashSet<String> =
+        articles.iter().map(|a| a.identity_key.clone()).collect();
     for article in articles {
         let sort_at: DateTime<Utc> = article.published_at.unwrap_or(now);
-        let (id, extracted): (Id, Option<String>) = sqlx::query_as(
-            // New Articles of an extracting Feed are queued for extraction;
-            // updates never re-queue (extraction is attempted once).
+        let stored: Option<(Id, Option<String>)> = sqlx::query_as(
+            // Tombstoned Articles (deleted by retention) are not recreated.
+            // New Articles of an extracting Feed are queued for extraction
+            // when they have a link; updates never re-queue.
             "INSERT INTO articles (feed_id, identity_key, link, title, author, published_at,
                                    updated_at, feed_content, first_seen_at, sort_at,
                                    extraction_status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-                     (SELECT CASE WHEN extract_content AND ?3 IS NOT NULL THEN 'pending' END
-                      FROM feeds WHERE id = ?1))
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                    (SELECT CASE WHEN extract_content AND ?3 IS NOT NULL THEN 'pending' END
+                     FROM feeds WHERE id = ?1)
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM article_tombstones WHERE feed_id = ?1 AND identity_key = ?2
+             )
              ON CONFLICT (feed_id, identity_key) DO UPDATE SET
                 link = excluded.link, title = excluded.title, author = excluded.author,
                 published_at = excluded.published_at, updated_at = excluded.updated_at,
@@ -496,10 +502,28 @@ pub(super) async fn store_articles(
         .bind(&article.content)
         .bind(now)
         .bind(sort_at)
-        .fetch_one(&mut **tx)
+        .fetch_optional(&mut **tx)
         .await?;
-        let best = extracted.as_deref().unwrap_or(&article.content);
-        search::index_article(tx, id, &article.title, best).await?;
+        if let Some((id, extracted)) = stored {
+            let best = extracted.as_deref().unwrap_or(&article.content);
+            search::index_article(tx, id, &article.title, best).await?;
+        }
+    }
+    // Forget tombstones of items that have left the feed: if they come back
+    // later, they are new again.
+    let tombstones: Vec<(String,)> =
+        sqlx::query_as("SELECT identity_key FROM article_tombstones WHERE feed_id = ?")
+            .bind(feed_id)
+            .fetch_all(&mut **tx)
+            .await?;
+    for (key,) in tombstones {
+        if !fetched_keys.contains(&key) {
+            sqlx::query("DELETE FROM article_tombstones WHERE feed_id = ? AND identity_key = ?")
+                .bind(feed_id)
+                .bind(&key)
+                .execute(&mut **tx)
+                .await?;
+        }
     }
     Ok(())
 }

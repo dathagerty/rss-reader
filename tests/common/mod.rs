@@ -203,6 +203,11 @@ impl TestApp {
         self.app.run_due_work().await.unwrap();
     }
 
+    /// The instance's data directory.
+    pub fn data_dir(&self) -> &std::path::Path {
+        self.data_dir.path()
+    }
+
     pub fn upstream_url(&self, path: &str) -> String {
         format!("{}{}", self.upstream.uri(), path)
     }

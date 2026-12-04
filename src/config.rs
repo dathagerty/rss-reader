@@ -29,6 +29,10 @@ pub struct Config {
     pub plc_directory_url: String,
     /// Service answering `com.atproto.identity.resolveHandle`.
     pub handle_resolver_url: String,
+    /// Days after being Read that a non-Starred Article is deleted.
+    pub retention_days: u32,
+    /// Most unread (non-Starred) Articles kept per Feed; oldest go first.
+    pub unread_cap_per_feed: u32,
 }
 
 impl Default for Config {
@@ -43,6 +47,8 @@ impl Default for Config {
             epub_image_budget_bytes: 1_500_000,
             plc_directory_url: "https://plc.directory".into(),
             handle_resolver_url: "https://public.api.bsky.app".into(),
+            retention_days: 90,
+            unread_cap_per_feed: 1000,
         }
     }
 }

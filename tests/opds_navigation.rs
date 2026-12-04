@@ -98,7 +98,10 @@ async fn the_root_offers_every_section() {
 
     let root = parse(catalog!(app, "/opds"));
 
-    assert_eq!(root.titles(), ["Unread", "Starred", "Folders", "Mark read"]);
+    assert_eq!(
+        root.titles(),
+        ["Unread", "Starred", "Folders", "Digests", "Mark read"]
+    );
 }
 
 #[tokio::test]

@@ -28,6 +28,7 @@ pub struct Article {
     pub link: Option<String>,
     pub author: Option<String>,
     pub published_at: Option<DateTime<Utc>>,
+    pub sort_at: DateTime<Utc>,
     /// Sanitised HTML as the Feed delivered it.
     pub feed_content: String,
     /// Sanitised HTML recovered from the Article's page, if extraction worked.
@@ -111,7 +112,7 @@ impl Core {
         Ok(sqlx::query_as(
             "SELECT a.id, a.feed_id, COALESCE(f.title_override, f.title) AS feed_title,
                     a.title, a.link, a.author,
-                    a.published_at, a.feed_content, a.extracted_content, a.extraction_error,
+                    a.published_at, a.sort_at, a.feed_content, a.extracted_content, a.extraction_error,
                     a.read_at IS NOT NULL AS is_read,
                     a.starred_at IS NOT NULL AS is_starred, f.epub_images AS feed_epub_images
              FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.id = ?",

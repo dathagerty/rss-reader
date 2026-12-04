@@ -220,3 +220,63 @@ pub fn escape(s: &str) -> String {
 fn epub_err(e: impl std::fmt::Display) -> anyhow::Error {
     anyhow::anyhow!("building EPUB: {e}")
 }
+
+/// A Digest EPUB: `chapters` must be grouped by Feed. Each Feed gets a
+/// section page (table-of-contents level 1) followed by its Articles as
+/// chapters (level 2), each with its own embedded images.
+pub fn digest(title: &str, chapters: &[(Article, Vec<Image>)]) -> anyhow::Result<Vec<u8>> {
+    let mut builder = EpubBuilder::new(ZipLibrary::new().map_err(epub_err)?).map_err(epub_err)?;
+    builder.epub_version(EpubVersion::V30);
+    builder.set_title(title);
+    builder.add_author("rss-reader");
+    builder.set_generator("rss-reader");
+    builder
+        .stylesheet(STYLESHEET.as_bytes())
+        .map_err(epub_err)?;
+
+    let mut current_feed: Option<i64> = None;
+    let mut section = 0;
+    for (n, (article, images)) in chapters.iter().enumerate() {
+        if current_feed != Some(article.feed_id) {
+            current_feed = Some(article.feed_id);
+            section += 1;
+            let page = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head><meta charset="UTF-8"/><title>{0}</title><link rel="stylesheet" type="text/css" href="stylesheet.css"/></head>
+<body><section class="feed-section"><h1>{0}</h1></section></body>
+</html>"#,
+                escape(&article.feed_title)
+            );
+            builder
+                .add_content(
+                    EpubContent::new(format!("feed-{section}.xhtml"), page.as_bytes())
+                        .title(article.feed_title.clone())
+                        .level(1),
+                )
+                .map_err(epub_err)?;
+        }
+        for image in images {
+            builder
+                .add_resource(&image.path, image.jpeg.as_slice(), "image/jpeg")
+                .map_err(epub_err)?;
+        }
+        let local: HashMap<&str, &str> = images
+            .iter()
+            .map(|i| (i.src.as_str(), i.path.as_str()))
+            .collect();
+        let chapter = chapter_xhtml(article, &local);
+        builder
+            .add_content(
+                EpubContent::new(format!("article-{}.xhtml", n + 1), chapter.as_bytes())
+                    .title(article.title.clone())
+                    .level(2)
+                    .reftype(ReferenceType::Text),
+            )
+            .map_err(epub_err)?;
+    }
+    let mut out = Vec::new();
+    builder.generate(&mut out).map_err(epub_err)?;
+    Ok(out)
+}

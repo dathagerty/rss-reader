@@ -33,6 +33,8 @@ pub struct Config {
     pub retention_days: u32,
     /// Most unread (non-Starred) Articles kept per Feed; oldest go first.
     pub unread_cap_per_feed: u32,
+    /// Most Articles in one Digest (the newest in its scope).
+    pub digest_size: u32,
 }
 
 impl Default for Config {
@@ -49,6 +51,7 @@ impl Default for Config {
             handle_resolver_url: "https://public.api.bsky.app".into(),
             retention_days: 90,
             unread_cap_per_feed: 1000,
+            digest_size: 50,
         }
     }
 }

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Import and export{% endblock %}
+{% block content %}
+{% include "_nav.html" %}
+<h1>Import and export</h1>
+{% if let Some(error) = error %}<p class="error">{{ error }}</p>{% endif %}
+{% if let Some(r) = report %}
+<section class="report">
+  <h2>Import finished</h2>
+  <p>Added <span class="added-count">{{ r.added.len() }}</span>, skipped <span class="skipped-count">{{ r.skipped.len() }}</span> already followed, failed <span class="failed-count">{{ r.failed.len() }}</span>.</p>
+  {% if !r.added.is_empty() %}<p class="meta">New Feeds are fetched in the background over the next minute or two.</p>{% endif %}
+  {% if !r.failed.is_empty() %}
+  <ul class="failed">
+    {% for (title, reason) in r.failed %}<li><span class="title">{{ title }}</span>: {{ reason }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endif %}
+<h2>Import OPML</h2>
+<form class="stack" method="post" action="/opml/import" enctype="multipart/form-data">
+  <input type="file" name="file" accept=".opml,.xml,text/xml,application/xml" required>
+  <button type="submit">Import</button>
+</form>
+<h2>Export</h2>
+<p><a href="/opml/export">Download all Feeds as OPML</a> (Folders become categories).</p>
+{% endblock %}

@@ -2,6 +2,7 @@
 
 mod auth;
 mod csrf;
+mod opml;
 mod organising;
 mod reading;
 
@@ -42,6 +43,9 @@ pub fn router(core: Core, config: Arc<Config>) -> Router {
             get(organising::folders).post(organising::create_folder),
         )
         .route("/folders/{id}", get(organising::folder))
+        .route("/opml", get(opml::page))
+        .route("/opml/import", post(opml::import))
+        .route("/opml/export", get(opml::export))
         .route("/folders/{id}/rename", post(organising::rename_folder))
         .route("/folders/{id}/delete", post(organising::delete_folder))
         .route("/articles/{id}", get(reading::article))

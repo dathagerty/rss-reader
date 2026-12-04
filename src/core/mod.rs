@@ -5,12 +5,14 @@ mod articles;
 pub mod auth;
 mod feeds;
 mod folders;
+mod opml;
 mod search;
 
 pub use crate::discover::{Candidate, FeedFormat};
 pub use articles::{Article, ArticleList, ArticleSummary, Page};
 pub use feeds::{AddFeed, Feed, FeedSettings, FeedSummary, SubscribeError};
 pub use folders::{FeedTree, Folder, FolderError, FolderGroup};
+pub use opml::{ImportError, ImportReport};
 pub use search::{SearchHit, SearchResults};
 
 use std::sync::Arc;

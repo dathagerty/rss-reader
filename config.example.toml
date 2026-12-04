@@ -1,0 +1,14 @@
+# Example configuration. Pass the path as the first argument:
+#   rss-reader /etc/rss-reader/config.toml
+# Every setting can also be given as an environment variable named
+# RSS_READER_<SETTING> (e.g. RSS_READER_DATA_DIR), which overrides the file.
+
+# Address to listen on. Use 0.0.0.0:8080 to accept connections from other hosts.
+bind = "127.0.0.1:8080"
+
+# Directory for the SQLite database and caches. Back this up.
+data_dir = "data"
+
+# Set to true when users reach the service over HTTPS (e.g. behind a
+# TLS-terminating reverse proxy) so the session cookie is marked Secure.
+secure_cookies = false

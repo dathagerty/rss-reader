@@ -1,5 +1,6 @@
 //! Single-user, self-hosted Feed aggregator. See `GLOSSARY.md` and `docs/adr/`.
 
+mod client;
 pub mod clock;
 pub mod config;
 pub mod core;
@@ -48,9 +49,15 @@ impl App {
         self.core.purge_expired_sessions().await
     }
 
+    /// The HTTP routes. Serve them with
+    /// `into_make_service_with_connect_info::<SocketAddr>()` so login
+    /// throttling can see client addresses.
     pub fn router(&self) -> Router {
         web::router(self.core.clone(), self.config.clone())
-            .merge(opds::router(self.core.clone()))
+            .merge(opds::router(
+                self.core.clone(),
+                self.config.trust_forwarded_for,
+            ))
             .merge(mcp::router(self.core.clone()))
     }
 }

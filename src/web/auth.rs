@@ -2,7 +2,7 @@
 
 use askama::Template;
 use axum::extract::{Form, Request, State};
-use axum::http::StatusCode;
+use axum::http::{Extensions, HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
@@ -10,7 +10,8 @@ use axum_extra::extract::cookie::{Cookie, SameSite};
 use serde::Deserialize;
 
 use super::{WebState, internal_error, render};
-use crate::core::auth::{SessionToken, SetupError, session_lifetime};
+use crate::client;
+use crate::core::auth::{LogIn, SessionToken, SetupError, session_lifetime};
 
 const SESSION_COOKIE: &str = "session";
 
@@ -74,18 +75,35 @@ pub(super) async fn login_page() -> Response {
 
 pub(super) async fn log_in(
     State(state): State<WebState>,
+    headers: HeaderMap,
+    extensions: Extensions,
     jar: CookieJar,
     Form(form): Form<LoginForm>,
 ) -> Response {
-    match state.core.log_in(&form.password).await {
-        Ok(Some(token)) => logged_in(&state, jar, token),
-        Ok(None) => (
+    let client = client::key(&headers, &extensions, state.config.trust_forwarded_for);
+    match state.core.log_in(&client, &form.password).await {
+        Ok(LogIn::Session(token)) => logged_in(&state, jar, token),
+        Ok(LogIn::Rejected) => (
             StatusCode::UNAUTHORIZED,
             render(LoginPage {
                 error: Some("Wrong password.".into()),
             }),
         )
             .into_response(),
+        Ok(LogIn::Throttled { retry_after }) => {
+            let minutes = (retry_after.num_seconds() + 59) / 60;
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(header::RETRY_AFTER, retry_after.num_seconds().to_string())],
+                render(LoginPage {
+                    error: Some(format!(
+                        "Too many wrong passwords. Try again in {minutes} minute{}.",
+                        if minutes == 1 { "" } else { "s" }
+                    )),
+                }),
+            )
+                .into_response()
+        }
         Err(err) => internal_error(err),
     }
 }

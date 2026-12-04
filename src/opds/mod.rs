@@ -17,13 +17,15 @@ use base64::Engine;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
+use crate::client;
+use crate::core::auth::PasswordCheck;
 use crate::core::{ArticleList, Core, DigestScope, DigestSummary, FeedSummary, Id, Page};
 use crate::epub;
 use atom::{Catalog, Entry, Kind, Link};
 
 const REALM: &str = "Basic realm=\"rss-reader\", charset=\"UTF-8\"";
 
-pub fn router(core: Core) -> Router {
+pub fn router(core: Core, trust_forwarded_for: bool) -> Router {
     Router::new()
         .route("/opds", get(root))
         .route("/opds/unread", get(unread))
@@ -44,14 +46,14 @@ pub fn router(core: Core) -> Router {
         .route("/opds/mark-read", get(mark_read_list))
         .route("/opds/mark-read/{id}", get(mark_read))
         .layer(middleware::from_fn_with_state(
-            core.clone(),
+            (core.clone(), trust_forwarded_for),
             require_basic_auth,
         ))
         .with_state(core)
 }
 
 async fn require_basic_auth(
-    State(core): State<Core>,
+    State((core, trust_forwarded_for)): State<(Core, bool)>,
     headers: HeaderMap,
     req: Request,
     next: Next,
@@ -67,13 +69,20 @@ async fn require_basic_auth(
         })
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .and_then(|creds| creds.split_once(':').map(|(_, pw)| pw.to_owned()));
-    match password {
-        Some(pw) => match core.password_matches(&pw).await {
-            Ok(true) => next.run(req).await,
-            Ok(false) => challenge(),
-            Err(err) => internal_error(err),
-        },
-        None => challenge(),
+    let Some(password) = password else {
+        return challenge();
+    };
+    let client = client::key(&headers, req.extensions(), trust_forwarded_for);
+    match core.check_password(&client, &password).await {
+        Ok(PasswordCheck::Accepted) => next.run(req).await,
+        Ok(PasswordCheck::Rejected) => challenge(),
+        Ok(PasswordCheck::Throttled { retry_after }) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, retry_after.num_seconds().to_string())],
+            "too many wrong passwords; try again later",
+        )
+            .into_response(),
+        Err(err) => internal_error(err),
     }
 }
 

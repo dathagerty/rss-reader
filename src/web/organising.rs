@@ -20,6 +20,7 @@ struct FoldersPage {
 #[derive(Template)]
 #[template(path = "folder.html")]
 struct FolderPage {
+    from_query: String,
     as_of: chrono::DateTime<chrono::Utc>,
     folder: Folder,
     list: ArticleList,
@@ -111,6 +112,7 @@ pub(super) async fn folder(
         };
         let list = state.core.folder_unread_articles(id, q.page()).await?;
         Ok(render(FolderPage {
+            from_query: crate::core::ListContext::Folder(id).query_string(),
             as_of: state.core.now(),
             folder,
             list,

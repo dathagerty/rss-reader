@@ -10,6 +10,7 @@ mod epubs;
 mod extraction;
 mod feeds;
 mod folders;
+mod navigation;
 mod opml;
 mod publications;
 mod retention;
@@ -23,6 +24,7 @@ pub use digests::{DigestScope, DigestSummary};
 pub use epubs::EpubFile;
 pub use feeds::{AddFeed, Feed, FeedSettings, FeedSummary, SubscribeError};
 pub use folders::{FeedTree, Folder, FolderError, FolderGroup};
+pub use navigation::ListContext;
 pub use opml::{ImportError, ImportReport};
 pub use search::{SearchHit, SearchResults};
 

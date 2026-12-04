@@ -9,8 +9,8 @@ use serde::Deserialize;
 
 use super::{WebState, internal_error, render};
 use crate::core::{
-    AddFeed, Article, ArticleList, Candidate, Feed, FeedTree, Id, Page, Scope, SearchResults,
-    SubscribeError,
+    AddFeed, Article, ArticleList, Candidate, Feed, FeedTree, Id, ListContext, Page, Scope,
+    SearchResults, SubscribeError,
 };
 
 #[derive(Deserialize)]
@@ -27,6 +27,8 @@ impl PageQuery {
 #[derive(Template)]
 #[template(path = "home.html")]
 struct HomePage {
+    /// Query string carrying the list context into Article links.
+    from_query: String,
     as_of: chrono::DateTime<chrono::Utc>,
     tree: FeedTree,
     list: ArticleList,
@@ -37,6 +39,8 @@ struct HomePage {
 #[derive(Template)]
 #[template(path = "feed.html")]
 struct FeedPage {
+    /// Query string carrying the list context into Article links.
+    from_query: String,
     as_of: chrono::DateTime<chrono::Utc>,
     feed: Feed,
     list: ArticleList,
@@ -46,11 +50,24 @@ struct FeedPage {
 #[template(path = "article.html")]
 struct ArticlePage {
     article: Article,
+    previous: Option<String>,
+    next: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ArticleQuery {
+    from: Option<String>,
+    q: Option<String>,
+    /// The Article the owner came from with "next": "previous" goes back
+    /// there even if it has since left the list (e.g. Read, in Unread).
+    back: Option<Id>,
 }
 
 #[derive(Template)]
 #[template(path = "search.html")]
 struct SearchPage {
+    /// Query string carrying the list context into Article links.
+    from_query: String,
     query: String,
     results: SearchResults,
 }
@@ -69,6 +86,7 @@ pub(super) async fn search(
     let page = Page(q.page.unwrap_or(1).max(1));
     match state.core.search(&q.q, page, false).await {
         Ok(results) => render(SearchPage {
+            from_query: ListContext::Search(q.q.clone()).query_string(),
             query: q.q,
             results,
         }),
@@ -101,6 +119,7 @@ async fn home_page(
     error: Option<String>,
 ) -> anyhow::Result<Response> {
     Ok(render(HomePage {
+        from_query: ListContext::Unread.query_string(),
         as_of: state.core.now(),
         tree: state.core.feed_tree().await?,
         list: state.core.unread_articles(page).await?,
@@ -139,6 +158,7 @@ pub(super) async fn feed(
         };
         let list = state.core.feed_articles(id, q.page()).await?;
         Ok(render(FeedPage {
+            from_query: ListContext::Feed(id).query_string(),
             as_of: state.core.now(),
             feed,
             list,
@@ -155,12 +175,26 @@ pub(super) async fn refresh(State(state): State<WebState>, Path(id): Path<Id>) -
     }
 }
 
-pub(super) async fn article(State(state): State<WebState>, Path(id): Path<Id>) -> Response {
-    match state.core.article(id).await {
-        Ok(Some(article)) => render(ArticlePage { article }),
-        Ok(None) => StatusCode::NOT_FOUND.into_response(),
-        Err(err) => internal_error(err),
-    }
+pub(super) async fn article(
+    State(state): State<WebState>,
+    Path(id): Path<Id>,
+    Query(q): Query<ArticleQuery>,
+) -> Response {
+    let result = async {
+        let Some(article) = state.core.article(id).await? else {
+            return Ok(StatusCode::NOT_FOUND.into_response());
+        };
+        let context = ListContext::parse(q.from.as_deref(), q.q.as_deref());
+        let (previous, next) = state.core.neighbours(id, &context).await?;
+        let previous = q.back.or(previous);
+        let link = |to: Id| format!("/articles/{to}{}", context.query_string());
+        Ok(render(ArticlePage {
+            article,
+            previous: previous.map(link),
+            next: next.map(|to| format!("{}&back={id}", link(to))),
+        }))
+    };
+    result.await.unwrap_or_else(internal_error)
 }
 
 /// Read/Starred toggles. htmx/script requests get 204; plain form posts go
@@ -219,12 +253,17 @@ pub(super) async fn mark_all_read(
 #[derive(Template)]
 #[template(path = "starred.html")]
 struct StarredPage {
+    /// Query string carrying the list context into Article links.
+    from_query: String,
     list: ArticleList,
 }
 
 pub(super) async fn starred(State(state): State<WebState>, Query(q): Query<PageQuery>) -> Response {
     match state.core.starred_articles(q.page()).await {
-        Ok(list) => render(StarredPage { list }),
+        Ok(list) => render(StarredPage {
+            from_query: ListContext::Starred.query_string(),
+            list,
+        }),
         Err(err) => internal_error(err),
     }
 }

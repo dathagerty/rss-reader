@@ -4,7 +4,7 @@
 <ul class="plain articles">
 {% for a in list.articles %}
   <li class="article{% if a.is_read %} read{% endif %}{% if a.is_starred %} starred{% endif %}" data-article-id="{{ a.id }}">
-    <a class="title" href="/articles/{{ a.id }}">{{ a.title }}</a>
+    <a class="title" href="/articles/{{ a.id }}{{ from_query }}">{{ a.title }}</a>
     <span class="meta">{{ a.feed_title }} · {{ a.sort_at.format("%Y-%m-%d %H:%M") }}</span>
   </li>
 {% endfor %}

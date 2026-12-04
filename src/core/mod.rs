@@ -3,6 +3,7 @@
 
 mod articles;
 pub mod auth;
+mod downloads;
 mod epubs;
 mod extraction;
 mod feeds;

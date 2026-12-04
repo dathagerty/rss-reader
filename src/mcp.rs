@@ -93,8 +93,16 @@ struct FeedInfo {
     /// "syndication" (RSS/Atom/JSON Feed) or "standard.site".
     kind: String,
     url: String,
-    folder: Option<String>,
+    /// The Folder the Feed is in, if any; its id works with
+    /// `list_articles`' `folder_id`.
+    folder: Option<FolderRef>,
     unread: i64,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct FolderRef {
+    id: Id,
+    name: String,
 }
 
 #[derive(Deserialize, JsonSchema, Default)]
@@ -473,7 +481,10 @@ fn feed_info(f: AgentFeed) -> FeedInfo {
             f.kind
         },
         url: f.url,
-        folder: f.folder,
+        folder: f
+            .folder_id
+            .zip(f.folder)
+            .map(|(id, name)| FolderRef { id, name }),
         unread: f.unread,
     }
 }

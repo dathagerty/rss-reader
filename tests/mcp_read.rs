@@ -114,7 +114,8 @@ async fn list_feeds_describes_each_feed() {
     let f = &feeds["feeds"][0];
     assert_eq!(f["title"], "Followed");
     assert_eq!(f["unread"], 2);
-    assert_eq!(f["folder"], "Box");
+    assert_eq!(f["folder"]["name"], "Box");
+    assert_eq!(f["folder"]["id"].to_string(), folder);
     assert_eq!(f["kind"], "syndication");
     assert_eq!(f["url"], app.upstream_url("/f.xml"));
     assert!(f["id"].is_i64());
@@ -171,17 +172,16 @@ async fn list_articles_can_filter_by_folder_and_date_and_paginates() {
     )
     .await;
     let client = mcp::client(&app).await;
+    // The agent learns the Folder id from list_feeds, not from the web UI.
+    let folder_id =
+        call(&client, "list_feeds", json!({})).await["feeds"][0]["folder"]["id"].clone();
+    assert_eq!(folder_id.to_string(), folder);
 
-    let first = call(
-        &client,
-        "list_articles",
-        json!({"folder_id": folder.parse::<i64>().unwrap()}),
-    )
-    .await;
+    let first = call(&client, "list_articles", json!({"folder_id": folder_id})).await;
     let second = call(
         &client,
         "list_articles",
-        json!({"folder_id": folder.parse::<i64>().unwrap(), "page": 2}),
+        json!({"folder_id": folder_id, "page": 2}),
     )
     .await;
     let recent = call(

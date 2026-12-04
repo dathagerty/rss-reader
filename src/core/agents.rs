@@ -22,6 +22,7 @@ pub struct AgentFeed {
     pub title: String,
     pub kind: String,
     pub url: String,
+    pub folder_id: Option<Id>,
     pub folder: Option<String>,
     pub unread: i64,
 }
@@ -99,7 +100,7 @@ impl Core {
     pub async fn agent_feeds(&self) -> anyhow::Result<Vec<AgentFeed>> {
         Ok(sqlx::query_as(
             "SELECT f.id, COALESCE(f.title_override, f.title) AS title, f.kind, f.url,
-                    fo.name AS folder,
+                    f.folder_id, fo.name AS folder,
                     COALESCE(SUM(a.read_at IS NULL AND a.id IS NOT NULL), 0) AS unread
              FROM feeds f
              LEFT JOIN folders fo ON fo.id = f.folder_id

@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use feed_rs::model::{Entry, Link, Text};
 use sha2::{Digest, Sha256};
 
+use crate::discover::FeedFormat;
 use crate::sanitize;
 
 #[derive(Debug, thiserror::Error)]
@@ -48,10 +49,11 @@ pub fn syndication(body: &[u8], url: &str) -> Result<ParsedFeed, NotAFeed> {
         .map(|l| l.href.clone());
     let icon_url = feed.icon.or(feed.logo).map(|i| i.uri);
     let format = match feed.feed_type {
-        feed_rs::model::FeedType::Atom => "Atom",
-        feed_rs::model::FeedType::JSON => "JSON Feed",
-        _ => "RSS",
-    };
+        feed_rs::model::FeedType::Atom => FeedFormat::Atom,
+        feed_rs::model::FeedType::JSON => FeedFormat::Json,
+        _ => FeedFormat::Rss,
+    }
+    .label();
     let description = feed
         .description
         .as_ref()

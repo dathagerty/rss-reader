@@ -136,7 +136,7 @@ async fn a_page_without_feeds_says_so() {
 }
 
 #[tokio::test]
-async fn a_site_address_without_a_scheme_runs_discovery() {
+async fn a_site_address_without_a_scheme_is_tried_over_https_only() {
     let app = TestApp::spawn_logged_in().await;
     app.serve(
         "/blog/",
@@ -146,7 +146,8 @@ async fn a_site_address_without_a_scheme_runs_discovery() {
     .await;
     app.serve_also("/blog/feed.xml", "application/rss+xml", RSS_BODY)
         .await;
-    // The mock speaks plain HTTP, so this also exercises the http fallback.
+    // The mock only speaks plain HTTP: the https attempt fails and there is
+    // no silent downgrade to http.
     let bare = app
         .upstream_url("/blog/")
         .trim_start_matches("http://")
@@ -154,8 +155,10 @@ async fn a_site_address_without_a_scheme_runs_discovery() {
 
     let res = app.subscribe(&bare).await;
 
-    assert!(location(&res).starts_with("/feeds/"), "{}", res.status());
-    assert_eq!(app.page("/").await.texts(".feed .title"), ["Found Blog"]);
+    assert_eq!(res.status(), 422);
+    let error = common::Page::new(&res.text().await.unwrap()).text(".error");
+    assert!(error.contains(&format!("https://{bare}")), "{error}");
+    assert!(app.page("/").await.texts(".feed").is_empty());
 }
 
 #[tokio::test]

@@ -149,3 +149,24 @@ async fn previous_returns_to_the_article_just_read_in_the_unread_list() {
         .expect("a way back");
     assert_eq!(app.page(&back).await.text("h1"), "A new");
 }
+
+#[tokio::test]
+async fn from_a_folder_navigation_skips_read_articles_like_the_folder_list() {
+    let app = TestApp::spawn_logged_in().await;
+    setup(&app).await;
+    let alpha = app.page("/").await.link("Alpha");
+    app.post_form("/folders", &[("name", "Box")]).await;
+    let folder = app.page("/folders").await.link("Box");
+    let folder_id = folder.trim_start_matches("/folders/").to_owned();
+    app.post_form(
+        &format!("{alpha}/settings"),
+        &[("title", ""), ("folder", &folder_id), ("interval", "")],
+    )
+    .await;
+    // Read "A old" elsewhere; the Folder list (unread) no longer shows it.
+    app.open_article(&app.page("/").await.link("A old")).await;
+
+    let newest = app.page(&app.page(&folder).await.link("A new")).await;
+
+    assert_eq!(neighbours(&app, &newest).await, (None, None));
+}

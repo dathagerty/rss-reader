@@ -24,7 +24,7 @@ impl Core {
             return Ok(None);
         };
         // The id keeps names unique (recurring titles) and stable.
-        let file_name = format!("{}-{id}.epub", epub::file_stem(&article.title));
+        let file_name = epub::article_file_name(&article.title, id);
         let mut version = Sha256::new();
         for part in [
             EPUB_FORMAT_VERSION,

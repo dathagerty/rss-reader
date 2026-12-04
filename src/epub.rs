@@ -78,6 +78,12 @@ pub fn article(article: &Article, images: &[Image]) -> anyhow::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// The file name of an Article's EPUB: readable, stable, and unique (the id
+/// separates recurring titles).
+pub fn article_file_name(title: &str, id: i64) -> String {
+    format!("{}-{id}.epub", file_stem(title))
+}
+
 /// Human-readable, stable file name (without extension) for an Article.
 pub fn file_stem(title: &str) -> String {
     let mut slug = String::new();

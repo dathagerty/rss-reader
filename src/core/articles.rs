@@ -16,6 +16,7 @@ pub struct ArticleSummary {
     pub sort_at: DateTime<Utc>,
     pub is_read: bool,
     pub is_starred: bool,
+    pub feed_has_icon: bool,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -68,7 +69,8 @@ impl Page {
 pub(super) const SUMMARY_COLUMNS: &str =
     "a.id, a.feed_id, COALESCE(f.title_override, f.title) AS feed_title,
                                a.title, a.sort_at, a.read_at IS NOT NULL AS is_read,
-                               a.starred_at IS NOT NULL AS is_starred";
+                               a.starred_at IS NOT NULL AS is_starred,
+                               f.icon_url IS NOT NULL AS feed_has_icon";
 
 impl Core {
     pub async fn unread_articles(&self, page: Page) -> anyhow::Result<ArticleList> {
@@ -117,6 +119,15 @@ impl Core {
         .bind(id)
         .fetch_optional(&self.db)
         .await?)
+    }
+
+    pub async fn feed_unread_articles(
+        &self,
+        feed_id: Id,
+        page: Page,
+    ) -> anyhow::Result<ArticleList> {
+        self.list_articles("a.read_at IS NULL AND a.feed_id = ?", Some(feed_id), page)
+            .await
     }
 
     pub async fn starred_articles(&self, page: Page) -> anyhow::Result<ArticleList> {

@@ -67,7 +67,7 @@ pub(super) async fn search(
     Query(q): Query<SearchQuery>,
 ) -> Response {
     let page = Page(q.page.unwrap_or(1).max(1));
-    match state.core.search(&q.q, page).await {
+    match state.core.search(&q.q, page, false).await {
         Ok(results) => render(SearchPage {
             query: q.q,
             results,

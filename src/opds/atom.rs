@@ -46,6 +46,30 @@ impl Link {
         }
     }
 
+    pub fn image(rel: &str, href: &str) -> Link {
+        Link {
+            rel: rel.to_owned(),
+            href: href.to_owned(),
+            media_type: "image/jpeg".to_owned(),
+        }
+    }
+
+    fn search_template() -> Link {
+        Link {
+            rel: "search".to_owned(),
+            href: "/opds/search?q={searchTerms}".to_owned(),
+            media_type: Kind::Acquisition.media_type().to_owned(),
+        }
+    }
+
+    fn search_description() -> Link {
+        Link {
+            rel: "search".to_owned(),
+            href: "/opds/search.xml".to_owned(),
+            media_type: "application/opensearchdescription+xml".to_owned(),
+        }
+    }
+
     fn write(&self, out: &mut String) {
         let _ = write!(
             out,
@@ -112,6 +136,8 @@ impl Catalog {
             links: vec![
                 Link::catalog("self", self_href, kind),
                 Link::catalog("start", "/opds", Kind::Navigation),
+                Link::search_description(),
+                Link::search_template(),
             ],
             entries: Vec::new(),
         }

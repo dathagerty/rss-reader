@@ -20,6 +20,7 @@ pub struct SearchHit {
     pub title: String,
     pub sort_at: DateTime<Utc>,
     pub is_read: bool,
+    pub feed_has_icon: bool,
     /// Raw snippet with MARK_START/MARK_END around matches.
     snippet: String,
 }
@@ -40,8 +41,14 @@ pub struct SearchResults {
 }
 
 impl Core {
-    /// Articles matching every word of `query`, best matches first.
-    pub async fn search(&self, query: &str, page: Page) -> anyhow::Result<SearchResults> {
+    /// Articles matching every word of `query`, best matches first. With
+    /// `unread_or_starred`, Read Articles are left out unless Starred.
+    pub async fn search(
+        &self,
+        query: &str,
+        page: Page,
+        unread_or_starred: bool,
+    ) -> anyhow::Result<SearchResults> {
         let Some(fts_query) = to_fts_query(query) else {
             return Ok(SearchResults {
                 hits: Vec::new(),
@@ -52,17 +59,20 @@ impl Core {
         let mut hits: Vec<SearchHit> = sqlx::query_as(
             "SELECT a.id, a.feed_id, COALESCE(f.title_override, f.title) AS feed_title, a.title,
                     a.sort_at, a.read_at IS NOT NULL AS is_read,
+                    f.icon_url IS NOT NULL AS feed_has_icon,
                     snippet(articles_fts, 1, ?, ?, '…', 24) AS snippet
              FROM articles_fts
              JOIN articles a ON a.id = articles_fts.rowid
              JOIN feeds f ON f.id = a.feed_id
              WHERE articles_fts MATCH ?
+               AND (NOT ? OR a.read_at IS NULL OR a.starred_at IS NOT NULL)
              ORDER BY bm25(articles_fts, 10.0, 1.0), a.sort_at DESC
              LIMIT ? OFFSET ?",
         )
         .bind(MARK_START.to_string())
         .bind(MARK_END.to_string())
         .bind(fts_query)
+        .bind(unread_or_starred)
         .bind(PAGE_SIZE + 1)
         .bind(page.offset())
         .fetch_all(&self.db)

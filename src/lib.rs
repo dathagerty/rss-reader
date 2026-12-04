@@ -12,6 +12,7 @@ mod opds;
 mod opml;
 mod parse;
 mod sanitize;
+mod standard_site;
 mod web;
 
 use std::sync::Arc;

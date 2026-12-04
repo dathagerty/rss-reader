@@ -8,6 +8,8 @@ pub enum FeedFormat {
     Rss,
     Atom,
     Json,
+    /// A standard.site Publication (the URL is its at:// URI).
+    StandardSite,
 }
 
 impl FeedFormat {
@@ -25,6 +27,7 @@ impl FeedFormat {
             FeedFormat::Rss => "RSS",
             FeedFormat::Atom => "Atom",
             FeedFormat::Json => "JSON Feed",
+            FeedFormat::StandardSite => "standard.site",
         }
     }
 }

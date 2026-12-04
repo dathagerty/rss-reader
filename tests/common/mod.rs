@@ -31,6 +31,11 @@ impl TestApp {
 
     /// A fresh instance with adjusted configuration.
     pub async fn spawn_with(configure: impl FnOnce(&mut Config)) -> TestApp {
+        Self::spawn_with_upstream(|config, _| configure(config)).await
+    }
+
+    /// Like [`spawn_with`], also given the mock upstream's base URL.
+    pub async fn spawn_with_upstream(configure: impl FnOnce(&mut Config, &str)) -> TestApp {
         Self::spawn_configured(Arc::new(TempDir::new().unwrap()), configure).await
     }
 
@@ -40,19 +45,20 @@ impl TestApp {
     }
 
     async fn spawn_in(data_dir: Arc<TempDir>) -> TestApp {
-        Self::spawn_configured(data_dir, |_| {}).await
+        Self::spawn_configured(data_dir, |_, _| {}).await
     }
 
     async fn spawn_configured(
         data_dir: Arc<TempDir>,
-        configure: impl FnOnce(&mut Config),
+        configure: impl FnOnce(&mut Config, &str),
     ) -> TestApp {
+        let upstream = MockServer::start().await;
         let mut config = Config {
             data_dir: data_dir.path().to_path_buf(),
             fetch_timeout_seconds: 1,
             ..Config::default()
         };
-        configure(&mut config);
+        configure(&mut config, &upstream.uri());
         let clock = Arc::new(FakeClock::new("2026-01-01T00:00:00Z".parse().unwrap()));
         let app = App::build(&config, clock.clone())
             .await
@@ -67,7 +73,7 @@ impl TestApp {
             addr,
             app,
             clock,
-            upstream: MockServer::start().await,
+            upstream,
             client: Self::new_client(),
             data_dir,
         }

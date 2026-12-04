@@ -25,6 +25,10 @@ pub struct Config {
     pub fetch_timeout_seconds: u64,
     /// Most bytes of images one Article's EPUB may carry.
     pub epub_image_budget_bytes: usize,
+    /// Where `did:plc` identities are resolved.
+    pub plc_directory_url: String,
+    /// Service answering `com.atproto.identity.resolveHandle`.
+    pub handle_resolver_url: String,
 }
 
 impl Default for Config {
@@ -37,6 +41,8 @@ impl Default for Config {
             fetch_concurrency: 4,
             fetch_timeout_seconds: 30,
             epub_image_budget_bytes: 1_500_000,
+            plc_directory_url: "https://plc.directory".into(),
+            handle_resolver_url: "https://public.api.bsky.app".into(),
         }
     }
 }

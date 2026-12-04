@@ -25,6 +25,7 @@ pub struct Feed {
     pub folder_id: Option<Id>,
     pub poll_interval_minutes: Option<i64>,
     pub extract_content: bool,
+    pub epub_images: bool,
     pub site_url: Option<String>,
     pub icon_url: Option<String>,
     pub last_fetched_at: Option<DateTime<Utc>>,
@@ -73,6 +74,7 @@ pub struct FeedSettings {
     pub folder_id: Option<Id>,
     pub poll_interval_minutes: Option<i64>,
     pub extract_content: bool,
+    pub epub_images: bool,
 }
 
 /// Result of adding a Feed from an arbitrary URL.
@@ -230,7 +232,7 @@ impl Core {
         Ok(sqlx::query_as(
             "SELECT id, url, COALESCE(title_override, title) AS title, title AS source_title,
                     title_override, folder_id, poll_interval_minutes, extract_content,
-                    site_url, icon_url,
+                    epub_images, site_url, icon_url,
                     last_fetched_at, consecutive_failures, last_error,
                     unsubscribed_at IS NOT NULL AS unsubscribed
              FROM feeds WHERE id = ?",
@@ -257,13 +259,14 @@ impl Core {
         };
         sqlx::query(
             "UPDATE feeds SET title_override = ?, folder_id = ?, poll_interval_minutes = ?,
-                              extract_content = ?
+                              extract_content = ?, epub_images = ?
              WHERE id = ?",
         )
         .bind(title)
         .bind(folder)
         .bind(interval)
         .bind(settings.extract_content)
+        .bind(settings.epub_images)
         .bind(id)
         .execute(&self.db)
         .await?;

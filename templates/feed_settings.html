@@ -19,6 +19,7 @@
     <input type="number" name="interval" min="1" value="{% if let Some(m) = feed.poll_interval_minutes %}{{ m }}{% endif %}" placeholder="{{ default_interval }} (default)">
   </label>
   <label><input type="checkbox" name="extract"{% if feed.extract_content %} checked{% endif %}> Fetch full text of new Articles from their pages</label>
+  <label><input type="checkbox" name="images"{% if feed.epub_images %} checked{% endif %}> Include images in e-reader EPUBs</label>
   <button type="submit">Save</button>
 </form>
 <h2>Unsubscribe</h2>

@@ -7,6 +7,7 @@ mod discover;
 mod epub;
 mod extract;
 mod fetch;
+mod images;
 mod opds;
 mod opml;
 mod parse;

@@ -1,6 +1,8 @@
 //! MCP server for agents (Streamable HTTP at /mcp, bearer-token auth).
 //!
-//! Tools only. Reading tools never mark anything Read.
+//! Tools only. Reading tools never mark anything Read; agents can mark Read
+//! or Star explicitly and add Feeds, but cannot delete anything or change
+//! Folders or Feed settings.
 
 use std::sync::Arc;
 
@@ -19,7 +21,9 @@ use rmcp::{Json, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::core::{AgentArticle, ArticleQuery, Core, Id, Page};
+use crate::core::{
+    AddFeed, AgentArticle, AgentFeed, ArticleQuery, Core, FeedFormat, Id, Page, SubscribeError,
+};
 use crate::sanitize;
 
 /// Characters of Markdown returned per `get_article` call.
@@ -164,12 +168,83 @@ struct ArticleDetail {
     next_offset: Option<usize>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct SearchArticles {
+    /// Words to search for; every word must match (title or text).
+    query: String,
+    /// 1-based page number (50 results per page).
+    page: Option<u32>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct SearchListing {
+    articles: Vec<SearchHitInfo>,
+    page: u32,
+    has_more: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct SearchHitInfo {
+    id: Id,
+    title: String,
+    feed_id: Id,
+    feed_title: String,
+    is_read: bool,
+    /// Text around the match.
+    excerpt: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SetRead {
+    ids: Vec<Id>,
+    /// true marks Read, false marks unread.
+    read: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SetStarred {
+    ids: Vec<Id>,
+    /// true Stars, false unstars.
+    starred: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct Updated {
+    updated_ids: Vec<Id>,
+    /// Ids that matched no Article (nothing was done for them).
+    unknown_ids: Vec<Id>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct AddFeedRequest {
+    /// A feed URL, a website URL, an @handle, or an at:// Publication URI.
+    url: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct AddFeedResult {
+    /// The Feed now followed, if one was chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    feed: Option<FeedInfo>,
+    /// When no default exists (e.g. a handle with several Publications):
+    /// call add_feed again with one of these URLs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    candidates: Vec<CandidateInfo>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct CandidateInfo {
+    url: String,
+    title: Option<String>,
+    format: String,
+}
+
 #[tool_router]
 impl Reader {
     fn new(core: Core) -> Reader {
         Reader {
             core,
-            tool_router: Self::tool_router(),
+            tool_router: Self::tool_router() + Self::write_router(),
         }
     }
 
@@ -177,21 +252,7 @@ impl Reader {
     async fn list_feeds(&self) -> Result<Json<FeedList>, String> {
         let feeds = self.core.agent_feeds().await.map_err(internal)?;
         Ok(Json(FeedList {
-            feeds: feeds
-                .into_iter()
-                .map(|f| FeedInfo {
-                    id: f.id,
-                    title: f.title,
-                    kind: if f.kind == "standard_site" {
-                        "standard.site".into()
-                    } else {
-                        f.kind
-                    },
-                    url: f.url,
-                    folder: f.folder,
-                    unread: f.unread,
-                })
-                .collect(),
+            feeds: feeds.into_iter().map(feed_info).collect(),
         }))
     }
 
@@ -262,6 +323,158 @@ impl Reader {
             content,
             next_offset,
         }))
+    }
+}
+
+#[tool_router(router = write_router)]
+impl Reader {
+    #[tool(
+        description = "Full-text search over all Articles (title and text; every word must \
+        match), best matches first, 50 per page. Returns metadata and an excerpt around the \
+        match, never bodies."
+    )]
+    async fn search_articles(
+        &self,
+        Parameters(p): Parameters<SearchArticles>,
+    ) -> Result<Json<SearchListing>, String> {
+        let page = p.page.unwrap_or(1).max(1);
+        let results = self
+            .core
+            .search(&p.query, Page(page), false)
+            .await
+            .map_err(internal)?;
+        Ok(Json(SearchListing {
+            articles: results
+                .hits
+                .iter()
+                .map(|h| SearchHitInfo {
+                    id: h.id,
+                    title: h.title.clone(),
+                    feed_id: h.feed_id,
+                    feed_title: h.feed_title.clone(),
+                    is_read: h.is_read,
+                    excerpt: h.snippet_text(),
+                })
+                .collect(),
+            page,
+            has_more: results.has_more,
+        }))
+    }
+
+    #[tool(
+        description = "Mark Articles Read (read: true) or unread (read: false). Only do this \
+        when the owner asks; reading an Article yourself does not make it Read."
+    )]
+    async fn set_read(&self, Parameters(p): Parameters<SetRead>) -> Result<Json<Updated>, String> {
+        let known = self
+            .core
+            .existing_article_ids(&p.ids)
+            .await
+            .map_err(internal)?;
+        self.core.set_read(&known, p.read).await.map_err(internal)?;
+        Ok(Json(updated(&p.ids, known)))
+    }
+
+    #[tool(
+        description = "Star (starred: true) or unstar (starred: false) Articles. Starred \
+        Articles are kept forever."
+    )]
+    async fn set_starred(
+        &self,
+        Parameters(p): Parameters<SetStarred>,
+    ) -> Result<Json<Updated>, String> {
+        let known = self
+            .core
+            .existing_article_ids(&p.ids)
+            .await
+            .map_err(internal)?;
+        self.core
+            .set_starred(&known, p.starred)
+            .await
+            .map_err(internal)?;
+        Ok(Json(updated(&p.ids, known)))
+    }
+
+    #[tool(
+        description = "Follow a new Feed. Accepts a feed URL, a website URL (its feeds are \
+        discovered; RSS is preferred), an @handle, or an at:// standard.site Publication URI. \
+        Returns the Feed, or candidates to choose from when there is no default."
+    )]
+    async fn add_feed(
+        &self,
+        Parameters(p): Parameters<AddFeedRequest>,
+    ) -> Result<Json<AddFeedResult>, String> {
+        let id = match self.core.add_feed(&p.url).await {
+            Ok(AddFeed::Subscribed(id)) => id,
+            Ok(AddFeed::Choose(candidates)) => {
+                // Candidates come ordered with the default (RSS) first; a
+                // syndication feed is a safe default, a pick among several
+                // Publications is not.
+                match candidates.first() {
+                    Some(c) if c.format != FeedFormat::StandardSite => {
+                        self.core.subscribe(&c.url).await.map_err(subscribe_error)?
+                    }
+                    _ => {
+                        return Ok(Json(AddFeedResult {
+                            feed: None,
+                            candidates: candidates
+                                .into_iter()
+                                .map(|c| CandidateInfo {
+                                    format: c.format.label().to_owned(),
+                                    url: c.url,
+                                    title: c.title,
+                                })
+                                .collect(),
+                        }));
+                    }
+                }
+            }
+            Err(err) => return Err(subscribe_error(err)),
+        };
+        let feed = self
+            .core
+            .agent_feed(id)
+            .await
+            .map_err(internal)?
+            .ok_or("Feed vanished")?;
+        Ok(Json(AddFeedResult {
+            feed: Some(feed_info(feed)),
+            candidates: Vec::new(),
+        }))
+    }
+}
+
+fn updated(requested: &[Id], known: Vec<Id>) -> Updated {
+    let unknown_ids = requested
+        .iter()
+        .filter(|id| !known.contains(id))
+        .copied()
+        .collect();
+    Updated {
+        updated_ids: known,
+        unknown_ids,
+    }
+}
+
+fn subscribe_error(err: SubscribeError) -> String {
+    match err {
+        SubscribeError::Other(err) => internal(err),
+        err => err.to_string(),
+    }
+}
+
+fn feed_info(f: AgentFeed) -> FeedInfo {
+    FeedInfo {
+        id: f.id,
+        title: f.title,
+        kind: if f.kind == "standard_site" {
+            "standard.site".into()
+        } else {
+            f.kind
+        },
+        url: f.url,
+        folder: f.folder,
+        unread: f.unread,
     }
 }
 

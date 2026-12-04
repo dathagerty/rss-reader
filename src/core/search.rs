@@ -26,6 +26,11 @@ pub struct SearchHit {
 }
 
 impl SearchHit {
+    /// Excerpt as plain text (match markers removed).
+    pub fn snippet_text(&self) -> String {
+        self.snippet.replace([MARK_START, MARK_END], "")
+    }
+
     /// Excerpt as safe HTML with matches wrapped in `<mark>`.
     pub fn snippet_html(&self) -> String {
         ammonia::clean_text(&self.snippet)

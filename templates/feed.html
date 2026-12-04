@@ -6,6 +6,11 @@
 <p class="meta">
   {% if let Some(site) = feed.site_url %}<a href="{{ site }}" rel="noopener noreferrer">{{ site }}</a> · {% endif %}
   <a href="{{ feed.url }}" rel="noopener noreferrer">feed</a>
+  {% if let Some(at) = feed.last_fetched_at %} · updated {{ at.format("%Y-%m-%d %H:%M") }}{% endif %}
 </p>
+{% if let Some(error) = feed.last_error %}
+<p class="feed-error error">Last update failed ({{ feed.consecutive_failures }} in a row): {{ error }}</p>
+{% endif %}
+<form method="post" action="/feeds/{{ feed.id }}/refresh"><button type="submit">Refresh now</button></form>
 {% include "_article_list.html" %}
 {% endblock %}

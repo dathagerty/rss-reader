@@ -97,6 +97,14 @@ pub(super) async fn feed(
     result.await.unwrap_or_else(internal_error)
 }
 
+/// "Refresh now": fetch immediately; any error shows on the Feed page.
+pub(super) async fn refresh(State(state): State<WebState>, Path(id): Path<Id>) -> Response {
+    match state.core.refresh_feed(id).await {
+        Err(SubscribeError::Other(err)) => internal_error(err),
+        _ => Redirect::to(&format!("/feeds/{id}")).into_response(),
+    }
+}
+
 pub(super) async fn article(State(state): State<WebState>, Path(id): Path<Id>) -> Response {
     match state.core.article(id).await {
         Ok(Some(article)) => render(ArticlePage { article }),

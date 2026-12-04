@@ -24,6 +24,10 @@
   {% if let Some(error) = article.extraction_error %}
   <p class="extraction-error meta">Full text unavailable: {{ error }}. Showing the Feed's version.</p>
   {% endif %}
+  <nav class="article-nav">
+    {% if let Some(href) = previous %}<a rel="prev" href="{{ href }}">← Previous</a>{% endif %}
+    {% if let Some(href) = next %}<a rel="next" href="{{ href }}">Next →</a>{% endif %}
+  </nav>
   <div class="article-body">{{ article.content()|safe }}</div>
 </article>
 {% if !article.is_read %}<div hx-post="/articles/{{ article.id }}/read" hx-trigger="load" hx-swap="none"></div>{% endif %}

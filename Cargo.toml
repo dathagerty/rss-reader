@@ -10,7 +10,10 @@ argon2 = "0.6.0"
 askama = "0.16.1"
 axum = "0.8.9"
 axum-extra = { version = "0.12.6", features = ["cookie"] }
+base64 = "0.23.1"
 chrono = { version = "0.4.45", features = ["serde"] }
+ego-tree = "0.11.1"
+epub-builder = { version = "0.8.3", default-features = false, features = ["zip-library"] }
 feed-rs = "3.1.0"
 figment = { version = "0.10.19", features = ["toml", "env"] }
 futures = "0.3.34"
@@ -31,8 +34,10 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url = "2.5.9"
 
 [dev-dependencies]
+roxmltree = "0.21.2"
 tempfile = "3.27.0"
 wiremock = "0.6.5"
+zip = "9.9.0"
 
 # Password hashing is deliberately expensive; keep it fast in debug/test builds.
 [profile.dev.package.argon2]

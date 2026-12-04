@@ -4,7 +4,9 @@ pub mod clock;
 pub mod config;
 pub mod core;
 mod discover;
+mod epub;
 mod fetch;
+mod opds;
 mod parse;
 mod sanitize;
 mod web;
@@ -41,6 +43,6 @@ impl App {
     }
 
     pub fn router(&self) -> Router {
-        web::router(self.core.clone(), self.config.clone())
+        web::router(self.core.clone(), self.config.clone()).merge(opds::router(self.core.clone()))
     }
 }

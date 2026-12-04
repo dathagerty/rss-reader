@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use super::{WebState, internal_error, render};
 use crate::core::{
-    AddFeed, Article, ArticleList, Candidate, Feed, FeedSummary, Id, Page, SubscribeError,
+    AddFeed, Article, ArticleList, Candidate, Feed, FeedTree, Id, Page, SubscribeError,
 };
 
 #[derive(Deserialize)]
@@ -17,7 +17,7 @@ pub(super) struct PageQuery {
 }
 
 impl PageQuery {
-    fn page(&self) -> Page {
+    pub(super) fn page(&self) -> Page {
         Page(self.page.unwrap_or(1).max(1))
     }
 }
@@ -25,7 +25,7 @@ impl PageQuery {
 #[derive(Template)]
 #[template(path = "home.html")]
 struct HomePage {
-    feeds: Vec<FeedSummary>,
+    tree: FeedTree,
     list: ArticleList,
     url: String,
     error: Option<String>,
@@ -69,7 +69,7 @@ async fn home_page(
     error: Option<String>,
 ) -> anyhow::Result<Response> {
     Ok(render(HomePage {
-        feeds: state.core.feeds().await?,
+        tree: state.core.feed_tree().await?,
         list: state.core.unread_articles(page).await?,
         url,
         error,

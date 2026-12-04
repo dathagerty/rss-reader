@@ -4,10 +4,12 @@
 mod articles;
 pub mod auth;
 mod feeds;
+mod folders;
 
 pub use crate::discover::{Candidate, FeedFormat};
 pub use articles::{Article, ArticleList, ArticleSummary, Page};
-pub use feeds::{AddFeed, Feed, FeedSummary, SubscribeError};
+pub use feeds::{AddFeed, Feed, FeedSettings, FeedSummary, SubscribeError};
+pub use folders::{FeedTree, Folder, FolderError, FolderGroup};
 
 use std::sync::Arc;
 

@@ -18,7 +18,12 @@ const MAX_BACKOFF: Duration = Duration::hours(24);
 pub struct Feed {
     pub id: Id,
     pub url: String,
+    /// The owner's name for the Feed if set, else the feed's own title.
     pub title: String,
+    pub source_title: String,
+    pub title_override: Option<String>,
+    pub folder_id: Option<Id>,
+    pub poll_interval_minutes: Option<i64>,
     pub site_url: Option<String>,
     pub icon_url: Option<String>,
     pub last_fetched_at: Option<DateTime<Utc>>,
@@ -26,10 +31,17 @@ pub struct Feed {
     pub last_error: Option<String>,
 }
 
+impl Feed {
+    pub fn is_in(&self, folder: &super::Folder) -> bool {
+        self.folder_id == Some(folder.id)
+    }
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct FeedSummary {
     pub id: Id,
     pub title: String,
+    pub folder_id: Option<Id>,
     pub unread: i64,
     pub failing: bool,
 }
@@ -50,6 +62,14 @@ impl From<sqlx::Error> for SubscribeError {
     fn from(e: sqlx::Error) -> Self {
         SubscribeError::Other(e.into())
     }
+}
+
+/// Owner-controlled settings of a Feed. `None` means "unset / default".
+#[derive(Debug, Clone, Default)]
+pub struct FeedSettings {
+    pub title_override: Option<String>,
+    pub folder_id: Option<Id>,
+    pub poll_interval_minutes: Option<i64>,
 }
 
 /// Result of adding a Feed from an arbitrary URL.
@@ -183,12 +203,12 @@ impl Core {
 
     pub async fn feeds(&self) -> anyhow::Result<Vec<FeedSummary>> {
         Ok(sqlx::query_as(
-            "SELECT f.id, f.title,
+            "SELECT f.id, COALESCE(f.title_override, f.title) AS title, f.folder_id,
                     COALESCE(SUM(a.read_at IS NULL AND a.id IS NOT NULL), 0) AS unread,
                     f.consecutive_failures >= ? AS failing
              FROM feeds f LEFT JOIN articles a ON a.feed_id = f.id
              GROUP BY f.id
-             ORDER BY f.title COLLATE NOCASE",
+             ORDER BY 2 COLLATE NOCASE",
         )
         .bind(FAILING_THRESHOLD)
         .fetch_all(&self.db)
@@ -197,13 +217,51 @@ impl Core {
 
     pub async fn feed(&self, id: Id) -> anyhow::Result<Option<Feed>> {
         Ok(sqlx::query_as(
-            "SELECT id, url, title, site_url, icon_url, last_fetched_at,
-                    consecutive_failures, last_error
+            "SELECT id, url, COALESCE(title_override, title) AS title, title AS source_title,
+                    title_override, folder_id, poll_interval_minutes, site_url, icon_url,
+                    last_fetched_at, consecutive_failures, last_error
              FROM feeds WHERE id = ?",
         )
         .bind(id)
         .fetch_optional(&self.db)
         .await?)
+    }
+
+    pub async fn update_feed_settings(
+        &self,
+        id: Id,
+        settings: &FeedSettings,
+    ) -> anyhow::Result<()> {
+        let title = settings
+            .title_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty());
+        let interval = settings.poll_interval_minutes.filter(|m| *m > 0);
+        let folder = match settings.folder_id {
+            Some(folder) if self.folder(folder).await?.is_some() => Some(folder),
+            _ => None,
+        };
+        sqlx::query(
+            "UPDATE feeds SET title_override = ?, folder_id = ?, poll_interval_minutes = ?
+             WHERE id = ?",
+        )
+        .bind(title)
+        .bind(folder)
+        .bind(interval)
+        .bind(id)
+        .execute(&self.db)
+        .await?;
+        Ok(())
+    }
+
+    /// Stop following a Feed and delete its Articles.
+    pub async fn unsubscribe(&self, id: Id) -> anyhow::Result<()> {
+        sqlx::query("DELETE FROM feeds WHERE id = ?")
+            .bind(id)
+            .execute(&self.db)
+            .await?;
+        Ok(())
     }
 
     async fn fetch_and_store(&self, feed: &PollState) -> Result<(), SubscribeError> {

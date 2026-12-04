@@ -167,6 +167,24 @@ impl TestApp {
         self.post_form("/feeds", &[("url", url)]).await
     }
 
+    /// Subscribe to an RSS feed served upstream at `path` with the given
+    /// title and item titles; returns the Feed's page path.
+    pub async fn feed_with(&self, path: &str, title: &str, items: &[&str]) -> String {
+        let items: String = items
+            .iter()
+            .map(|t| format!("<item><guid>{path}{t}</guid><title>{t}</title></item>"))
+            .collect();
+        self.serve_also(
+            path,
+            "application/rss+xml",
+            format!(r#"<?xml version="1.0"?><rss version="2.0"><channel><title>{title}</title>{items}</channel></rss>"#),
+        )
+        .await;
+        let res = self.subscribe(&self.upstream_url(path)).await;
+        assert_eq!(res.status(), 303, "subscribe {path}");
+        location(&res).to_owned()
+    }
+
     pub async fn page(&self, path: &str) -> Page {
         let res = self.get(path).await;
         assert_eq!(res.status(), 200, "GET {path}");

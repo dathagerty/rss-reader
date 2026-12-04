@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Settings: {{ feed.title }}{% endblock %}
+{% block content %}
+{% include "_nav.html" %}
+<h1>{{ feed.title }}</h1>
+<form class="stack" method="post" action="/feeds/{{ feed.id }}/settings">
+  <label>Name
+    <input type="text" name="title" value="{{ feed.title_override.as_deref().unwrap_or("") }}" placeholder="{{ feed.source_title }}">
+  </label>
+  <label>Folder
+    <select name="folder">
+      <option value=""{% if feed.folder_id.is_none() %} selected{% endif %}>No Folder</option>
+      {% for f in folders %}
+      <option value="{{ f.id }}"{% if feed.is_in(f) %} selected{% endif %}>{{ f.name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Check every (minutes)
+    <input type="number" name="interval" min="1" value="{% if let Some(m) = feed.poll_interval_minutes %}{{ m }}{% endif %}" placeholder="{{ default_interval }} (default)">
+  </label>
+  <button type="submit">Save</button>
+</form>
+<h2>Unsubscribe</h2>
+<form method="post" action="/feeds/{{ feed.id }}/unsubscribe" onsubmit="return confirm('Unsubscribe and delete this Feed\'s Articles?')">
+  <button type="submit">Unsubscribe</button>
+</form>
+{% endblock %}

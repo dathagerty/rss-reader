@@ -11,6 +11,8 @@
 {% if let Some(error) = feed.last_error %}
 <p class="feed-error error">Last update failed ({{ feed.consecutive_failures }} in a row): {{ error }}</p>
 {% endif %}
-<form method="post" action="/feeds/{{ feed.id }}/refresh"><button type="submit">Refresh now</button></form>
+<form class="inline" method="post" action="/feeds/{{ feed.id }}/refresh">
+  <button type="submit">Refresh now</button> <a href="/feeds/{{ feed.id }}/settings">Settings</a>
+</form>
 {% include "_article_list.html" %}
 {% endblock %}

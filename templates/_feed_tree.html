@@ -1,0 +1,20 @@
+{% macro feed_item(f) %}
+<li class="feed{% if f.failing %} failing{% endif %}"{% if f.failing %} title="This Feed keeps failing to update"{% endif %}><a class="title" href="/feeds/{{ f.id }}">{{ f.title }}</a><span class="unread-count">{{ f.unread }}</span></li>
+{% endmacro %}
+{% if tree.folders.is_empty() && tree.unfiled.is_empty() %}<p>No Feeds yet.</p>{% endif %}
+<ul class="plain feeds">
+{% for g in tree.folders %}
+  <li class="folder">
+    <a class="folder-title" href="/folders/{{ g.folder.id }}">{{ g.folder.name }}</a><span class="unread-count folder-unread">{{ g.unread }}</span>
+    <ul class="plain nested">
+    {% for f in g.feeds %}{% call feed_item(f) %}{% endcall %}{% endfor %}
+    </ul>
+  </li>
+{% endfor %}
+</ul>
+{% if !tree.unfiled.is_empty() %}
+<ul class="plain feeds unfiled">
+{% for f in tree.unfiled %}{% call feed_item(f) %}{% endcall %}{% endfor %}
+</ul>
+{% endif %}
+<p class="meta"><a href="/folders">Manage Folders</a></p>

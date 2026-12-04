@@ -3,6 +3,7 @@
 pub mod clock;
 pub mod config;
 pub mod core;
+mod discover;
 mod fetch;
 mod parse;
 mod sanitize;

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Choose a feed{% endblock %}
+{% block content %}
+{% include "_nav.html" %}
+<h1>Choose a feed</h1>
+<p>{{ page_url }} offers several feeds.</p>
+<form class="stack" method="post" action="/feeds">
+  {% for c in candidates %}
+  <label class="candidate">
+    <input type="radio" name="url" value="{{ c.url }}"{% if loop.first %} checked{% endif %}>
+    <span class="candidate-title">{{ c.title.as_deref().unwrap_or(c.format.label()) }}</span>
+    <span class="meta">{{ c.format.label() }} · {{ c.url }}</span>
+  </label>
+  {% endfor %}
+  <button type="submit">Subscribe</button>
+</form>
+{% endblock %}

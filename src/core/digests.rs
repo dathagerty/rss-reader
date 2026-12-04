@@ -67,9 +67,10 @@ impl DigestSummary {
 
     pub fn file_name(&self) -> String {
         format!(
-            "digest-{}-{}.epub",
+            "digest-{}-{}-{}.epub",
             epub::file_stem(&self.label),
-            self.created_at.format("%Y-%m-%d")
+            self.created_at.format("%Y-%m-%d"),
+            self.id
         )
     }
 }

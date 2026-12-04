@@ -339,3 +339,32 @@ async fn downloads_require_auth_too() {
 
     assert_eq!(res.status(), 401);
 }
+
+#[tokio::test]
+async fn articles_with_the_same_title_get_different_file_names() {
+    let app = TestApp::spawn_logged_in().await;
+    with_items(
+        &app,
+        &[item(1, "Weekly links", "a"), item(2, "Weekly links", "b")],
+    )
+    .await;
+    let xml = app.opds("/opds/unread").await;
+    let doc = Document::parse(&xml).unwrap();
+    let paths: Vec<String> = entries(&doc)
+        .iter()
+        .map(|e| href(*e, ACQUISITION))
+        .collect();
+
+    let first = download(&app, &paths[0]).await;
+    let second = download(&app, &paths[1]).await;
+
+    let name = |r: &reqwest::Response| {
+        r.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_ne!(name(&first), name(&second));
+    assert!(name(&first).contains("weekly-links"));
+    assert_ne!(paths[0].rsplit('/').next(), paths[1].rsplit('/').next());
+}

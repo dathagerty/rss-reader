@@ -55,9 +55,15 @@ impl Core {
         let now = self.clock.now();
         let mut tx = self.db.begin().await?;
         sqlx::query(
-            "UPDATE feeds SET title = ?, site_url = ?, icon_url = ?, publication_did = ?,
-                              publication_pds = ?, publication_url = ?
-             WHERE id = ?",
+            // As for syndication feeds: an imported name equal to the
+            // Publication's own is not a local rename; drop it on first fetch.
+            "UPDATE feeds SET title = ?1,
+                              title_override = CASE
+                                  WHEN last_fetched_at IS NULL AND title_override = ?1 THEN NULL
+                                  ELSE title_override END,
+                              site_url = ?2, icon_url = ?3, publication_did = ?4,
+                              publication_pds = ?5, publication_url = ?6
+             WHERE id = ?7",
         )
         .bind(&publication.name)
         .bind(&publication.url)

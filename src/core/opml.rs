@@ -1,8 +1,10 @@
 //! Importing and exporting subscriptions as OPML.
 
+use super::feeds::{KIND_STANDARD_SITE, KIND_SYNDICATION};
 use super::folders::is_unique_violation;
 use super::{Core, Id};
 use crate::opml::{self, ExportFeed, NotOpml};
+use crate::standard_site::{AtUri, PUBLICATION};
 
 #[derive(Debug, Default)]
 pub struct ImportReport {
@@ -36,40 +38,50 @@ impl Core {
         let now = self.clock.now();
         for feed in opml::parse(xml)? {
             let label = feed.title.clone().unwrap_or_else(|| feed.url.clone());
-            let Some(url) = url::Url::parse(&feed.url)
-                .ok()
-                .filter(|u| matches!(u.scheme(), "http" | "https"))
-            else {
-                report.failed.push((label, "not an http(s) URL".into()));
-                continue;
+            let (url, kind) = match classify(&feed.url) {
+                Ok(found) => found,
+                Err(reason) => {
+                    report.failed.push((label, reason.into()));
+                    continue;
+                }
             };
-            let url = url.to_string();
-            if self.feed_id_by_url(&url).await?.is_some()
-                || self.feed_id_by_url(&feed.url).await?.is_some()
-            {
-                report.skipped.push(label);
+            let existing = match self.feed_id_by_url(&url).await? {
+                Some(id) => Some(id),
+                None => self.feed_id_by_url(&feed.url).await?,
+            };
+            if let Some(id) = existing {
+                // A Feed kept only for its Starred Articles is followed again.
+                if self.feed(id).await?.is_some_and(|f| f.unsubscribed) {
+                    self.resubscribe(id).await?;
+                    report.added.push(label);
+                } else {
+                    report.skipped.push(label);
+                }
                 continue;
             }
             let folder_id = match &feed.folder {
                 Some(name) => Some(self.folder_named(name).await?),
                 None => None,
             };
-            let host = url::Url::parse(&url)
+            let fallback = url::Url::parse(&url)
                 .ok()
                 .and_then(|u| u.host_str().map(str::to_owned))
                 .unwrap_or_else(|| url.clone());
             sqlx::query(
-                "INSERT INTO feeds (url, title, title_override, site_url, folder_id, created_at,
-                                    next_poll_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO feeds (url, kind, title, title_override, site_url, folder_id,
+                                    created_at, next_poll_at, extract_content)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&url)
-            .bind(feed.title.as_deref().unwrap_or(&host))
+            .bind(kind)
+            .bind(feed.title.as_deref().unwrap_or(&fallback))
             .bind(&feed.title)
             .bind(&feed.site_url)
             .bind(folder_id)
             .bind(now)
             .bind(now)
+            // Publications extract full text by default, as when added by hand.
+            .bind(kind == KIND_STANDARD_SITE)
             .execute(&self.db)
             .await?;
             report.added.push(label);
@@ -139,4 +151,21 @@ impl Core {
             Err(e) => Err(e.into()),
         }
     }
+}
+
+/// The URL to follow and its Feed kind: http(s) feeds, or at:// URIs of
+/// standard.site Publications.
+fn classify(raw: &str) -> Result<(String, &'static str), &'static str> {
+    let raw = raw.trim();
+    if raw.starts_with("at://") {
+        return match AtUri::parse(raw) {
+            Some(at) if at.collection == PUBLICATION => Ok((raw.to_owned(), KIND_STANDARD_SITE)),
+            _ => Err("not a standard.site Publication"),
+        };
+    }
+    url::Url::parse(raw)
+        .ok()
+        .filter(|u| matches!(u.scheme(), "http" | "https"))
+        .map(|u| (u.to_string(), KIND_SYNDICATION))
+        .ok_or("not an http(s) or at:// URL")
 }

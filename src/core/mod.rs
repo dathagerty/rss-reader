@@ -3,6 +3,7 @@
 
 mod articles;
 pub mod auth;
+mod extraction;
 mod feeds;
 mod folders;
 mod opml;
@@ -56,7 +57,9 @@ impl Core {
         let core = Core {
             db,
             clock,
-            fetcher: Fetcher::new(),
+            fetcher: Fetcher::new(std::time::Duration::from_secs(
+                config.fetch_timeout_seconds.max(1),
+            )),
             settings: Arc::new(Settings {
                 default_poll_interval_minutes: config.default_poll_interval_minutes.max(1),
                 fetch_concurrency: config.fetch_concurrency.max(1),

@@ -97,7 +97,7 @@ fn chapter_xhtml(article: &Article) -> String {
 </html>"#,
         title = escape(&article.title),
         meta = meta.join(" · "),
-        body = html_to_xhtml(&article.feed_content),
+        body = html_to_xhtml(article.content()),
     )
 }
 

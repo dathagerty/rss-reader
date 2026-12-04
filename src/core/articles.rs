@@ -27,10 +27,23 @@ pub struct Article {
     pub link: Option<String>,
     pub author: Option<String>,
     pub published_at: Option<DateTime<Utc>>,
-    /// Sanitised HTML.
+    /// Sanitised HTML as the Feed delivered it.
     pub feed_content: String,
+    /// Sanitised HTML recovered from the Article's page, if extraction worked.
+    pub extracted_content: Option<String>,
+    /// Why extraction last failed, if it did.
+    pub extraction_error: Option<String>,
     pub is_read: bool,
     pub is_starred: bool,
+}
+
+impl Article {
+    /// The best available body: Extracted Content, else Feed Content.
+    pub fn content(&self) -> &str {
+        self.extracted_content
+            .as_deref()
+            .unwrap_or(&self.feed_content)
+    }
 }
 
 /// One page of a newest-first Article list.
@@ -93,7 +106,8 @@ impl Core {
         Ok(sqlx::query_as(
             "SELECT a.id, a.feed_id, COALESCE(f.title_override, f.title) AS feed_title,
                     a.title, a.link, a.author,
-                    a.published_at, a.feed_content, a.read_at IS NOT NULL AS is_read,
+                    a.published_at, a.feed_content, a.extracted_content, a.extraction_error,
+                    a.read_at IS NOT NULL AS is_read,
                     a.starred_at IS NOT NULL AS is_starred
              FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.id = ?",
         )

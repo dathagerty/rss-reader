@@ -34,6 +34,7 @@ pub struct Fetched {
     pub url: String,
     pub body: Vec<u8>,
     pub validators: Validators,
+    pub content_type: Option<String>,
 }
 
 pub enum Conditional {
@@ -42,10 +43,10 @@ pub enum Conditional {
 }
 
 impl Fetcher {
-    pub fn new() -> Fetcher {
+    pub fn new(timeout: Duration) -> Fetcher {
         let client = reqwest::Client::builder()
             .user_agent(concat!("rss-reader/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(30))
+            .timeout(timeout)
             .build()
             .expect("HTTP client builds");
         Fetcher { client }
@@ -99,6 +100,7 @@ impl Fetcher {
             etag: header(ETAG),
             last_modified: header(LAST_MODIFIED),
         };
+        let content_type = header(reqwest::header::CONTENT_TYPE);
         let final_url = res.url().to_string();
         let mut body = Vec::new();
         while let Some(chunk) = res.chunk().await.map_err(unreachable)? {
@@ -113,12 +115,7 @@ impl Fetcher {
             url: final_url,
             body,
             validators,
+            content_type,
         }))
-    }
-}
-
-impl Default for Fetcher {
-    fn default() -> Self {
-        Fetcher::new()
     }
 }

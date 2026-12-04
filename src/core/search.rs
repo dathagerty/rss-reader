@@ -80,7 +80,7 @@ impl Core {
     /// the index existed).
     pub(super) async fn index_missing_articles(&self) -> anyhow::Result<()> {
         let missing: Vec<(Id, String, String)> = sqlx::query_as(
-            "SELECT id, title, feed_content FROM articles
+            "SELECT id, title, COALESCE(extracted_content, feed_content) FROM articles
              WHERE id NOT IN (SELECT rowid FROM articles_fts)",
         )
         .fetch_all(&self.db)

@@ -43,6 +43,8 @@ pub(super) struct SettingsForm {
     title: String,
     folder: String,
     interval: String,
+    /// Present (any value) when the checkbox is ticked.
+    extract: Option<String>,
 }
 
 pub(super) async fn folders(State(state): State<WebState>) -> Response {
@@ -139,6 +141,7 @@ pub(super) async fn save_feed_settings(
         title_override: Some(form.title),
         folder_id: form.folder.trim().parse().ok(),
         poll_interval_minutes: form.interval.trim().parse().ok(),
+        extract_content: form.extract.is_some(),
     };
     match state.core.update_feed_settings(id, &settings).await {
         Ok(()) => Redirect::to(&format!("/feeds/{id}")).into_response(),

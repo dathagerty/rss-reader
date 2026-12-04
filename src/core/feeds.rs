@@ -24,6 +24,7 @@ pub struct Feed {
     pub title_override: Option<String>,
     pub folder_id: Option<Id>,
     pub poll_interval_minutes: Option<i64>,
+    pub extract_content: bool,
     pub site_url: Option<String>,
     pub icon_url: Option<String>,
     pub last_fetched_at: Option<DateTime<Utc>>,
@@ -71,6 +72,7 @@ pub struct FeedSettings {
     pub title_override: Option<String>,
     pub folder_id: Option<Id>,
     pub poll_interval_minutes: Option<i64>,
+    pub extract_content: bool,
 }
 
 /// Result of adding a Feed from an arbitrary URL.
@@ -164,6 +166,9 @@ impl Core {
         .await?;
         store_articles(&mut tx, id, parsed.articles, now).await?;
         tx.commit().await?;
+        if let Err(err) = self.extract_pending(id).await {
+            tracing::warn!(feed = id, error = %err, "extraction failed");
+        }
         Ok(id)
     }
 
@@ -224,7 +229,8 @@ impl Core {
     pub async fn feed(&self, id: Id) -> anyhow::Result<Option<Feed>> {
         Ok(sqlx::query_as(
             "SELECT id, url, COALESCE(title_override, title) AS title, title AS source_title,
-                    title_override, folder_id, poll_interval_minutes, site_url, icon_url,
+                    title_override, folder_id, poll_interval_minutes, extract_content,
+                    site_url, icon_url,
                     last_fetched_at, consecutive_failures, last_error,
                     unsubscribed_at IS NOT NULL AS unsubscribed
              FROM feeds WHERE id = ?",
@@ -250,12 +256,14 @@ impl Core {
             _ => None,
         };
         sqlx::query(
-            "UPDATE feeds SET title_override = ?, folder_id = ?, poll_interval_minutes = ?
+            "UPDATE feeds SET title_override = ?, folder_id = ?, poll_interval_minutes = ?,
+                              extract_content = ?
              WHERE id = ?",
         )
         .bind(title)
         .bind(folder)
         .bind(interval)
+        .bind(settings.extract_content)
         .bind(id)
         .execute(&self.db)
         .await?;
@@ -340,6 +348,7 @@ impl Core {
         .await?;
         store_articles(&mut tx, feed.id, parsed.articles, now).await?;
         tx.commit().await?;
+        self.extract_pending(feed.id).await?;
         Ok(())
     }
 
@@ -421,16 +430,20 @@ async fn store_articles(
 ) -> Result<(), sqlx::Error> {
     for article in articles {
         let sort_at: DateTime<Utc> = article.published_at.unwrap_or(now);
-        let (id,): (Id,) = sqlx::query_as(
+        let (id, extracted): (Id, Option<String>) = sqlx::query_as(
+            // New Articles of an extracting Feed are queued for extraction;
+            // updates never re-queue (extraction is attempted once).
             "INSERT INTO articles (feed_id, identity_key, link, title, author, published_at,
-                                   updated_at, feed_content, first_seen_at, sort_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                   updated_at, feed_content, first_seen_at, sort_at,
+                                   extraction_status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                     (SELECT CASE WHEN extract_content THEN 'pending' END FROM feeds WHERE id = ?1))
              ON CONFLICT (feed_id, identity_key) DO UPDATE SET
                 link = excluded.link, title = excluded.title, author = excluded.author,
                 published_at = excluded.published_at, updated_at = excluded.updated_at,
                 feed_content = excluded.feed_content,
                 sort_at = COALESCE(excluded.published_at, articles.sort_at)
-             RETURNING id",
+             RETURNING id, extracted_content",
         )
         .bind(feed_id)
         .bind(&article.identity_key)
@@ -444,7 +457,8 @@ async fn store_articles(
         .bind(sort_at)
         .fetch_one(&mut **tx)
         .await?;
-        search::index_article(tx, id, &article.title, &article.content).await?;
+        let best = extracted.as_deref().unwrap_or(&article.content);
+        search::index_article(tx, id, &article.title, best).await?;
     }
     Ok(())
 }

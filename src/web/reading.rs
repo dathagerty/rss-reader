@@ -177,6 +177,7 @@ pub(super) async fn set_state(
         "unread" => core.set_read(&[id], false).await,
         "star" => core.set_starred(&[id], true).await,
         "unstar" => core.set_starred(&[id], false).await,
+        "re-extract" => core.re_extract(id).await,
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     if let Err(err) = result {

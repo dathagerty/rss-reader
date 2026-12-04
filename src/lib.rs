@@ -8,6 +8,7 @@ mod epub;
 mod extract;
 mod fetch;
 mod images;
+mod mcp;
 mod opds;
 mod opml;
 mod parse;
@@ -48,6 +49,8 @@ impl App {
     }
 
     pub fn router(&self) -> Router {
-        web::router(self.core.clone(), self.config.clone()).merge(opds::router(self.core.clone()))
+        web::router(self.core.clone(), self.config.clone())
+            .merge(opds::router(self.core.clone()))
+            .merge(mcp::router(self.core.clone()))
     }
 }

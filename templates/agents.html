@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Agents{% endblock %}
+{% block content %}
+{% include "_nav.html" %}
+<h1>Agents</h1>
+<p>Agents connect over MCP at <code>{{ endpoint }}</code> with <code>Authorization: Bearer &lt;token&gt;</code>. They can browse, search, and read Articles; reading never marks anything Read.</p>
+{% if let Some(secret) = new_token %}
+<section class="new-token">
+  <h2>New token</h2>
+  <p>Copy it now; it won't be shown again.</p>
+  <p><code>{{ secret }}</code></p>
+</section>
+{% endif %}
+<h2>Create a token</h2>
+<form class="inline" method="post" action="/agents">
+  <input type="text" name="name" placeholder="Agent name (e.g. Claude Desktop)" required>
+  <button type="submit">Create</button>
+</form>
+<h2>Tokens</h2>
+{% if tokens.is_empty() %}<p>No tokens yet.</p>{% endif %}
+<ul class="plain">
+{% for t in tokens %}
+  <li class="token">
+    <strong class="token-name">{{ t.name }}</strong>
+    <span class="meta">created {{ t.created_at.format("%Y-%m-%d") }} · last used
+      <span class="last-used">{% if let Some(at) = t.last_used_at %}{{ at.format("%Y-%m-%d %H:%M") }}{% else %}never{% endif %}</span></span>
+    <form class="revoke" method="post" action="/agents/{{ t.id }}/revoke"><button type="submit">Revoke</button></form>
+  </li>
+{% endfor %}
+</ul>
+{% endblock %}

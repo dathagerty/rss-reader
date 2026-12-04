@@ -405,3 +405,57 @@ pub fn location(res: &reqwest::Response) -> &str {
         .to_str()
         .unwrap()
 }
+
+/// MCP helpers: tokens are created through the web UI, tools are called
+/// through a real rmcp client over HTTP.
+pub mod mcp {
+    use rmcp::model::{CallToolRequestParams, CallToolResult, ClientConfig};
+    use rmcp::service::RunningService;
+    use rmcp::transport::StreamableHttpClientTransport;
+    use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+    use rmcp::{RoleClient, ServiceExt};
+    use serde_json::Value;
+
+    use super::{Page, TestApp};
+
+    pub type Client = RunningService<RoleClient, ClientConfig>;
+
+    /// Create an agent token in the web UI and return its secret.
+    pub async fn token(app: &TestApp, name: &str) -> String {
+        let res = app.post_form("/agents", &[("name", name)]).await;
+        assert_eq!(res.status(), 200, "token creation");
+        Page::new(&res.text().await.unwrap()).text(".new-token code")
+    }
+
+    pub async fn connect(app: &TestApp, token: &str) -> Client {
+        let config = StreamableHttpClientTransportConfig::with_uri(app.url("/mcp"))
+            .auth_header(token.to_owned());
+        let transport = StreamableHttpClientTransport::from_config(config);
+        ClientConfig::default()
+            .serve(transport)
+            .await
+            .expect("MCP client connects")
+    }
+
+    pub async fn client(app: &TestApp) -> Client {
+        let token = token(app, "test agent").await;
+        connect(app, &token).await
+    }
+
+    pub async fn call_raw(client: &Client, tool: &str, args: Value) -> CallToolResult {
+        let args = args.as_object().cloned().unwrap_or_default();
+        client
+            .call_tool(CallToolRequestParams::new(tool.to_owned()).with_arguments(args))
+            .await
+            .expect("tool call transported")
+    }
+
+    /// Call a tool that must succeed; returns its structured result.
+    pub async fn call(client: &Client, tool: &str, args: Value) -> Value {
+        let result = call_raw(client, tool, args).await;
+        assert_ne!(result.is_error, Some(true), "{tool} failed: {result:?}");
+        result
+            .structured_content
+            .unwrap_or_else(|| panic!("{tool} returned no structured content"))
+    }
+}

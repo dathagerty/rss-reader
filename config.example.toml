@@ -1,14 +1,70 @@
-# Example configuration. Pass the path as the first argument:
+# Example configuration for rss-reader. Pass the file's path as the first
+# argument:
+#
 #   rss-reader /etc/rss-reader/config.toml
-# Every setting can also be given as an environment variable named
-# RSS_READER_<SETTING> (e.g. RSS_READER_DATA_DIR), which overrides the file.
+#
+# Every setting is optional; the values below are the defaults unless noted.
+# Each one can also be set with an environment variable named
+# RSS_READER_<SETTING> in upper case (e.g. RSS_READER_DATA_DIR,
+# RSS_READER_TRUST_FORWARDED_FOR=true), which overrides this file.
 
-# Address to listen on. Use 0.0.0.0:8080 to accept connections from other hosts.
+# --- Server --------------------------------------------------------------
+
+# Address to listen on. Use "0.0.0.0:8080" to accept connections from other
+# hosts (the Docker image does this).
 bind = "127.0.0.1:8080"
 
-# Directory for the SQLite database and caches. Back this up.
+# Directory for the SQLite database and caches (EPUBs, covers). Back it up.
 data_dir = "data"
 
-# Set to true when users reach the service over HTTPS (e.g. behind a
-# TLS-terminating reverse proxy) so the session cookie is marked Secure.
+# Mark the login cookie Secure. Set to true when people reach the service
+# over HTTPS (behind a TLS-terminating reverse proxy or `tailscale serve`).
 secure_cookies = false
+
+# Identify clients for login throttling by the last X-Forwarded-For entry.
+# Set to true behind a reverse proxy that sets the header; otherwise every
+# client shares the proxy's address and one stranger's wrong guesses lock
+# everyone out for 15 minutes. Never enable it without such a proxy: clients
+# could then choose their own address.
+trust_forwarded_for = false
+
+# --- Fetching ------------------------------------------------------------
+
+# Minutes between checks of a Feed that has no interval of its own
+# (each Feed's settings page can override it).
+default_poll_interval_minutes = 30
+
+# How many Feeds may be fetched at the same time.
+fetch_concurrency = 4
+
+# Give up on an outbound request after this many seconds.
+fetch_timeout_seconds = 30
+
+# User-Agent sent with every outbound request. Default: "rss-reader/<version>".
+# user_agent = "rss-reader/0.1.0 (+https://reader.example.com)"
+
+# --- standard.site (AT Protocol) -----------------------------------------
+
+# Where did:plc identities are looked up.
+plc_directory_url = "https://plc.directory"
+
+# Service answering com.atproto.identity.resolveHandle, used to turn
+# @handles into DIDs. Point it at your own PDS or AppView if you prefer.
+handle_resolver_url = "https://public.api.bsky.app"
+
+# --- Retention -----------------------------------------------------------
+
+# Days after being Read that a non-Starred Article is deleted.
+retention_days = 90
+
+# Most unread, non-Starred Articles kept per Feed; the oldest go first.
+unread_cap_per_feed = 1000
+
+# --- E-reader ------------------------------------------------------------
+
+# Most bytes of (shrunken, grayscale) images in one Article's EPUB.
+# Digests share three times this across all their Articles.
+epub_image_budget_bytes = 1500000
+
+# Most Articles in one Digest (the newest in its scope).
+digest_size = 50

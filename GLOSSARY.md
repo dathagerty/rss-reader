@@ -10,6 +10,14 @@ A single-person, self-hosted aggregator that follows Feeds and serves their Arti
 Something the reader follows that produces **Articles** over time: either a syndication feed (RSS, Atom, JSON Feed) or a **Publication**.
 _Avoid_: Source, channel, subscription
 
+**Follow**:
+Adding a **Feed** to the reader so that its new **Articles** arrive; removing it is unfollowing.
+_Avoid_: Subscribe, unsubscribe
+
+**Feed Description**:
+The text a **Feed** gives about itself, as opposed to the **Feed Content** of any of its **Articles**.
+_Avoid_: Tagline, subtitle, about
+
 **Publication**:
 A standard.site publication record on the AT Protocol, followed as a **Feed**.
 _Avoid_: Site, blog
